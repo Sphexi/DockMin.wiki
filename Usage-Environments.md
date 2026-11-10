@@ -352,7 +352,7 @@ A new environment is granted every registry entry that carries the `Added with t
 |---|---|
 | When | In the transaction that creates the environment, for a local socket environment, a remote TLS environment and the environment of the [first-run panel](#first-run-panel) |
 | Entries | `Docker Hub (anonymous)` and `GitHub Container Registry (anonymous)` on a new instance, until they are deleted or edited to use authentication |
-| Effect | `docker.io` and `ghcr.io` are configured on the environment. Images at those addresses can be bound anonymously and checked for updates ([Images](Usage-Images#bind-unbound-images-anonymously)) |
+| Effect | The entries are listed as granted to the environment. They are not required for public registries. A registry on a private network is checked only when an entry for its address is granted to the environment ([Images](Usage-Images#update-check)) |
 | Recorded | `registry_grants` in the detail of `environment_created` ([Recorded actions](#recorded-actions)) |
 | Environments that exist | Not granted. Grant an entry as any set ([Registries](Administration-Registries#grant-a-set-to-an-environment)) |
 | Withdraw | Per environment ([Registries](Administration-Registries#remove-a-grant)) |
@@ -759,7 +759,7 @@ All paths are under `/environments/{id}/onboarding`.
 |---|---|
 | Kind | `onboarding_review`. It shares the limits of pull, push and container jobs: 2 running per user and 8 in the process. Over a limit: `429`, `Too many jobs are running`, with the message of the limit. A cancelled review ends with `The review was cancelled. Nothing was written.` and an unexpected failure with `The review failed.` |
 | Stages | `Reading the files of every unmanaged project and namespace`, `Checking unbound images against their registries`, `Listing the objects without access settings` |
-| Page | The state, the stage, `Refresh status` and `Cancel the review` while running; `Open the review` once it succeeded. The page has no live stream: it changes when reloaded |
+| Page | The state, the stage, `Refresh status` and `Cancel the review` while running; `Open the review` once it succeeded. While the review runs, the panel is fetched again every 2 seconds and the poll that finds the review ready opens it (`HX-Redirect`). Without JavaScript the page reloads every 5 seconds |
 | Visible to | The administrator who started it. Another administrator receives `404` |
 | Finished job | Kept for 15 minutes ([Pull and push jobs](Usage-Images#pull-and-push-jobs)) |
 | Failure | The job ends `failed` with a message when the host cannot be read in full |
@@ -872,7 +872,7 @@ The confirmation writes nothing. It holds the selection with the review.
 | Notice | `Nothing is pulled, redeployed or restarted.` No container, service, network, volume, config or secret is changed and no image is downloaded |
 | `Left out: changed since the review` | Each ticked target that is no longer eligible, with the reason, when there is one |
 | `Stacks to adopt as is` | Each stack, with its kind |
-| `Images to bind without a pull` | Each reference, with the set or `an anonymous pull` |
+| `Images to bind without a pull` | Each reference, with the set |
 | `Access settings to create` | Each object, with `owner {name}` and `team {name} ({level})` |
 | Left administrators-only | `{N} ticked objects stay visible to administrators only: no owner or team applies.` |
 | Stacks with no ownership | `The stacks adopted here get no access settings either, so they stay visible to administrators only.` |
@@ -949,7 +949,7 @@ A target that fails shows the product message of the error, or `The operation fa
 | Done detail | Message |
 |---|---|
 | Stack | `Adopted as is.` |
-| Image | `Bound to {set}.` or `Bound anonymously.` |
+| Image | `Bound to {set}.`, or `It is read without a binding.` (skipped) for an image whose choice is anonymous |
 | Object | `Access set: owner {name}, team {name} ({level}).`, with the parts that apply |
 
 ### Recorded actions of adopt everything
