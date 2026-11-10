@@ -16,6 +16,7 @@ Containers are listed and managed per environment. The list, the detail page and
 | Duplicate form (GET) | `/environments/{id}/containers/new?from={container_id}` | Yes | As the create form, and read access to the source |
 | Create (POST) | `/environments/{id}/containers` | Yes | As the create form |
 | Recreate confirmation (GET) and recreate (POST) | `/environments/{id}/containers/{container_id}/recreate` | Yes | Write access only |
+| Export confirmation (GET) and export download (POST) | `/environments/{id}/containers/{container_id}/export` | Yes | `404` |
 | Live stats | `/environments/{id}/containers/{container_id}/stats/stream` | Yes | Read access |
 | Log stream (server-sent events) | `/environments/{id}/containers/{container_id}/logs/stream` | Yes | Read access |
 | Log download | `/environments/{id}/containers/{container_id}/logs/download` | Yes | Read access |
@@ -96,9 +97,10 @@ Redacted values show as `Redacted` in the interface and as `[REDACTED]` in the J
 | Ports | All | Published ports as `80->8080/tcp` (`ip:80->8080/tcp` when bound to one address) and unpublished as `8080/tcp`; 20 at most, then `and N more` |
 | Actions | Same as Select, and any user who may create in the environment | Actions offered for the state ([Lifecycle actions](#lifecycle-actions)); `Recreate` on rows the user may change; `Duplicate` for users who may create |
 
-The container name is the first name that carries no link path. Order is name (case-insensitive), then id.
+The container name is the first name that carries no link path. Default order is name (case-insensitive), then id; the Container, State, Image, Stack and Created headers sort the list ([Sorting](#sorting)).
 
 - Image, Stack, Created and Ports are hidden below 40rem; Container, State and Actions stay. The Select header is read by screen readers and not drawn.
+- Shift-click ticks a range of Select boxes ([Range selection](#range-selection)).
 - `Create container` is shown above the list to every user who may [create](#create).
 
 ### Filters
@@ -117,6 +119,62 @@ All filters combine. A container must match every one.
 - `stopped` matches the states `created`, `exited` and `dead`.
 - The stack name is the value of `com.docker.compose.project`, or of `com.docker.stack.namespace` when the first is absent.
 - An invalid filter replaces the table with the message for the field and returns `400`.
+
+### Sorting
+
+A column header that is a link sorts the whole set of containers the viewer may see, before it is cut into pages. The other lists link here for the shared rules.
+
+| Parameter | Rule |
+|---|---|
+| `sort` | A column key from the table below. At most 32 characters; longer answers `422`. Absent: the default order |
+| `dir` | `asc` (default) or `desc`. At most 8 characters; longer answers `422`. Without `sort` it is checked and ignored |
+
+| Column | `sort` | Orders by |
+|---|---|---|
+| Container | `name` | Name, ignoring case |
+| State | `state` | Rank: `running`, `restarting`, `paused`, `created`, `removing`, `exited`, `dead` |
+| Image | `image` | Image reference, ignoring case |
+| Stack | `stack` | Stack name, ignoring case |
+| Created | `created` | Creation time |
+
+| Rule | Value |
+|---|---|
+| Default order | `name` ascending, then id |
+| Header link | Ascending on the first click. A click on the sorted column switches between ascending and descending. A header link opens the first page |
+| Active column | `aria-sort` is `ascending` or `descending`. Other sortable headers read `none` |
+| Empty value | Sorts as the lowest value: first ascending, last descending. Empty values are a container with no stack and a state outside the rank |
+| Ties | Broken by name (ignoring case), then id, in the sort direction. `desc` reverses the whole order |
+| Filters | Submitting a filter keeps `sort` and `dir` and opens the first page. Paging links, `Clear filters` and `Back to the first page` keep them. `Reset` opens the list with no filter and the default order |
+| Cursor | A cursor names the sort and direction it was issued under, or none for the default order. Used under any other, it answers `400` |
+| Stored | Nothing. The sort is in the address only and is not remembered between visits |
+| Without JavaScript | A header link is a plain link that returns the full page |
+| JSON API | No `sort`. [JSON API](Reference-JSON-API) lists keep their fixed order |
+
+| Refused | Answer |
+|---|---|
+| Unknown `sort` | `400`, `Sort by one of the listed columns.` |
+| Unknown `dir` | `400`, `Choose ascending or descending.` |
+| Invalid cursor | `400`, `The page link is not valid.` |
+
+A refused value replaces the table with the message for the field.
+
+### Range selection
+
+Shift-click ticks or clears a run of batch checkboxes. The rule applies to the Select column of the container, image and volume lists, to the environment list ([Environments](Usage-Environments#environment-list)) and to the three sections of the onboarding review ([Review page](Usage-Environments#review-page)).
+
+| Rule | Value |
+|---|---|
+| Gesture | Click one box, then Shift-click another box in the same list |
+| Effect | Every enabled box from one to the other, both included, takes the state of the box that was Shift-clicked |
+| Disabled boxes | Left as they are |
+| Order | The order of the boxes on the page |
+| Start of the range | The last box clicked in that list. With none, Shift-click acts as a plain click and starts a range |
+| Groups | One group for each form and each checkbox name. The three sections of the onboarding review are three groups. A range never joins two |
+| Leaving the page | The start is forgotten when its box leaves the page: paging, sorting or filtering replaces the table. A range never covers rows of an earlier page |
+| Input | Mouse clicks, and clicks on the label of a box. Keyboard selection is unchanged and has no range form |
+| Text | A Shift-click on a box or its label does not select the text between the rows |
+| Without JavaScript | Each box is ticked on its own |
+| Batch limits | Unchanged. The confirmation page names the targets and refuses more than its limit |
 
 ### Paging
 
@@ -172,6 +230,7 @@ The summary above the tabs shows the state, image, short id, environment, and th
 |---|---|
 | Open terminal | The container is running and the user may [open a terminal](#terminal) |
 | Attach | As `Open terminal`, and the container [can be attached to](#attach) |
+| Export | The user is an administrator and the container is not the one dockmin runs in ([Export](#export)) |
 
 When a standard user is refused a terminal because the container uses administrator-only options, the summary shows the reason in place of the buttons.
 
@@ -617,6 +676,7 @@ dockmin finds the container it runs in at start ([Instance](Administration-Insta
 | Batch | The container is listed as `protected: this dockmin instance, not changed`, left out of the posted selection, and reported `Protected` if a batch reaches it. `Protected` counts as failed |
 | Detach from a network | Refused ([Networks](Usage-Networks#detach)) |
 | Terminal, attach | Refused ([Terminal](#terminal)) |
+| Export | Refused for every role, on the confirmation and on the download: `409`, the page `Protected`. The `Export` button is not shown ([Export refusals](#export-refusals)) |
 | Create or recreate a container that joins its process, IPC or network namespace, takes its volumes, or mounts a named volume it has mounted | Refused for every role: `409`. The message names the volume when a volume is the cause |
 | JSON `stop`, `restart`, `recreate` | `409` with `"reason": "self_protected"` in the error body |
 
@@ -1421,6 +1481,533 @@ A create, duplicate or recreate that pulls an image runs as a job. One that does
 | Other paths | A job id of another environment, or of an image pull or push, answers `404` on these routes. A container job id answers `404` on the image routes |
 | Retention | As for [pull and push jobs](Usage-Images#pull-and-push-jobs): finished jobs for 15 minutes, at most 64, held in memory. A restart loses them, and the page then answers `404` |
 
+## Export
+
+Export downloads one container's configuration as a gzip archive: the state of the create form, the networks it uses and the data of the named volumes chosen. Administrators only. Environment variables the administrator marks secret are sealed under a passphrase or left out. Every other value is written as plain text.
+
+1. Open `Export` on the container page.
+2. Read the confirmation.
+3. Tick the environment variables that hold credentials, choose to seal them or leave them out, enter the passphrase twice when sealing, and tick the named volumes whose data goes into the archive.
+4. Choose `Download archive`. The browser saves `container-{name}-{YYYYMMDDTHHMMSSZ}.tar.gz`. Characters of the name other than letters, digits, `_`, `.` and `-` are written `_`.
+
+| Item | Value |
+|---|---|
+| Who | Administrators. A standard user receives `404` on both routes and nothing is recorded |
+| Container | Any container the administrator can see, in any state, except the one dockmin runs in ([dockmin's own container](#dockmins-own-container)) |
+| Content | The state of the create form as [Duplicate](#duplicate) reads it for an administrator, the environment variables, the user-defined networks the container is attached to, and the image reference with its digest |
+| Environment values | Marked secret: sealed or left out. Not marked: written as they are |
+| Volumes | Named volumes the container mounts, chosen one by one. Driver `local` only ([Export volumes](#export-volumes)) |
+| Bind mounts | Listed and written as they are. Their contents are not read |
+| Running container | Nothing is stopped or started. The confirmation states that volume data can be inconsistent |
+| Writes | Nothing on the host except one helper container for each chosen volume, created and removed. Nothing on dockmin's disk: the archive is produced while it is sent |
+| Output | `application/gzip`, `Content-Disposition: attachment`, `Cache-Control: no-store`, `X-Content-Type-Options: nosniff` |
+| Lock | Each chosen volume, from the confirmed download until it ends. The container is not locked ([Busy](#busy)) |
+| Concurrency | One export at a time on an environment, two in all, shared with volume and stack exports ([Export limits](Usage-Stacks#export-limits)) |
+| Import | [Import](#import) |
+| Recorded | `container_export_started` and `container_exported` ([Export rows](#export-rows)) |
+
+### Export confirmation
+
+`GET /environments/{id}/containers/{container_id}/export`. Nothing is created, locked or recorded.
+
+| Element | Text |
+|---|---|
+| Heading | `Export container {name}?` |
+| Subtitle | `Review what the archive holds and leaves out. Nothing is read until you confirm.` |
+| Facts | `Environment`, `State`, `Image`, `Tag` (`none` when the reference has none), `Digest on this host` (`none` when the host holds none) |
+| `What the archive holds` | `manifest.json: the state of the container create form with {groups}.` where `{groups}` counts the form's rows, such as `port mappings (2), mounts (1)`. `The image reference, its tag and the digest this host holds for it.` `{N} user-defined networks by name with the create options, without credentials in driver options.` `The volume data you choose below, under volumes/.`, shown when the container mounts a named volume |
+| Alert `Everything except the secret values is written as plain text` | `The command, entrypoint, labels, healthcheck command, log options and every environment variable value not marked secret below are written to the archive as they are. Values marked secret are sealed under the passphrase or left out. The volume data is never encrypted.` |
+| Fieldset `Environment variables marked secret` | One checkbox for each variable name. `Only the names are shown. Mark every variable that holds a credential.` No value is shown |
+| Fieldset `Secret values` | Radio `Seal under a passphrase` (selected): `Argon2id derives the key and AES-256-GCM seals each value. The passphrase is never stored or logged; a lost passphrase loses the sealed values and the rest of the archive still imports.` Radio `Leave the values out`: `The archive records the names only and the values are entered again on import.` Fields `Passphrase` (help `12 to 1024 characters. Used only when the values are sealed.`) and `Repeat the passphrase`, both `autocomplete="new-password"` |
+| Line when no variable | `The container has no environment variables.` |
+| `Volume data` | [Export volumes](#export-volumes) |
+| `Host paths` | `Bind mounts are written as they are, and the path may not exist on the host that imports the archive. Their contents are not exported.` One line for each bind, `{source} at {target}`, with `, read-only` when it is. Shown when the container has a bind mount |
+| `Networks` | One line for each user-defined network: `{name}, driver {driver}`, then `internal`, `attachable`, `IPv6` and `{N} address pools` as they apply, and `Credentials left out of the options: {keys}` when any were removed. Shown when the container is on one |
+| `What is left out` | [What is left out](#export-what-is-left-out) |
+| Buttons | `Download archive` (a form that posts the CSRF token, the review digest, the marked names, the secret choice, the passphrase and the chosen volumes), `Cancel` |
+
+- The passphrase is never put back into a page.
+- Sealing with no variable marked uses no passphrase and does not check it.
+- The download is a plain form `POST`. It works without script.
+
+### Export archive
+
+A tar archive compressed with gzip, written as a [volume export](Usage-Volumes#archive) is. Members in this order:
+
+| Member | Content |
+|---|---|
+| `manifest.json` | JSON, keys sorted, indented two spaces ([Export manifest](#export-manifest)) |
+| `volumes/{index}/manifest.json` | The manifest of a chosen volume, as in [Manifest](Usage-Volumes#manifest) |
+| `volumes/{index}/data/...` | The volume's files, as in [Archive](Usage-Volumes#archive) |
+| `volumes/{index}/skipped.json` | Entries left out of the volume, as in [skipped.json](Usage-Volumes#skippedjson) |
+
+- `{index}` counts from 0, in the order the volumes were chosen on the form. A container with no volume chosen has no `volumes/` member.
+- A volume's data is streamed from the host as the archive is written and is never held.
+- A failed export ends the response without the gzip trailer, so the file does not decompress cleanly.
+
+#### Export manifest
+
+| Field | Type | Value |
+|---|---|---|
+| `format_version` | integer | `1` |
+| `kind` | string | `container` |
+| `archive_id` | string | 32 lowercase hexadecimal characters, new for each export |
+| `exported_at` | string | UTC time of the export, ISO 8601 |
+| `instance_version` | string | The dockmin version that wrote the archive |
+| `name` | string | The container's name |
+| `description` | string | `Container {name}` |
+| `secrets` | string | `none` (no variable marked), `sealed` or `omitted` ([Export secret values](#export-secret-values)) |
+| `sealed` | object | Present when `secrets` is `sealed`: `cipher`, `kdf`, `records` and `mac`, an HMAC-SHA-256 over the whole manifest except `sealed.mac` ([Export sealing](Reference-Security#export-sealing)) |
+| `container` | object | `form`, `environment`, `networks` |
+| `images` | array | One entry: `reference`, `tag`, `digest`, `used_by` (the container's name) |
+| `volumes` | array | One entry for each chosen volume: `prefix` (`volumes/{index}`) and `manifest`, the volume's manifest |
+| `not_exported` | array of strings | The fixed list in [What is left out](#export-what-is-left-out) |
+| `not_exported_fields` | array | Objects with `reason` and `items`: the settings of the container the form cannot carry |
+
+| Entry | Fields |
+|---|---|
+| `container.form` | Strings keyed by the create form's field names. A scalar field is keyed by its name, such as `image`, `pull`, `command`, `entrypoint`, `working_dir`, `user`, `network_mode`, `restart_policy`, `memory`, `log_driver` and `start`. A repeated row is keyed `{prefix}-{index}-{column}`, the prefix being `label`, `port`, `mount`, `network`, `device`, `host` or `logopt`. An empty value is absent. `name` is left as a duplicate leaves it, blank. The environment rows are not in `form` |
+| `container.environment` | In form order. `name`, `secret`, and for a variable not marked secret `value`. A secret entry has no `value` |
+| `container.networks` | `name`, `driver`, `internal`, `attachable`, `enable_ipv6`, `ipam_driver`, `pools` (`subnet`, `gateway`, `ip_range`), `labels`, `options`, `removed_option_keys` |
+| `images` | `reference` as the form holds it, `tag`, `digest` (the `sha256:` digest the host holds for the repository, or the digest the reference pins; none when there is none), `used_by` |
+| `not_exported_fields` | `reason` is one of `not_copied`, `dropped_invalid`, `labels_dropped`, `anonymous_volumes`, `converted`. `items` names the settings or keys |
+
+- A field not listed is refused by a reader.
+- The command, entrypoint, label values, healthcheck command and log options are in `form` as written, whatever their content.
+- A network is user-defined when its name is not `bridge`, `host` or `none`. Its driver options are filtered as in [Credentials in driver options](Usage-Volumes#credentials-in-driver-options), and its labels as the volume labels of [Manifest](Usage-Volumes#manifest).
+- An environment variable that appears more than once is one entry for each row. The mark applies to every row of the name.
+
+#### Export secret values
+
+| Choice | `secrets` | The archive holds |
+|---|---|---|
+| Variables marked, `Seal under a passphrase` | `sealed` | Each marked value encrypted, as `sealed.records`, named `environment:{position}`, `{position}` counting from 0 in `container.environment`. The names are in `container.environment` |
+| Variables marked, `Leave the values out` | `omitted` | The name of each marked variable. No value and no `sealed` section |
+| No variable marked | `none` | Every value as plain text |
+
+| Item | Value |
+|---|---|
+| Passphrase | 12 to 1024 characters after Unicode NFKC normalisation, entered twice |
+| Storage | The passphrase is not stored, logged or recorded, and no page shows it again |
+| Lost passphrase | The sealed values cannot be recovered. The rest of the archive is readable and importable without it |
+| A name that is not a variable | A marked name the container does not have is refused |
+| Not marked | Written as plain text, whatever the name suggests |
+
+The algorithm and its parameters: [Export sealing](Reference-Security#export-sealing).
+
+#### Export volumes
+
+| Item | Value |
+|---|---|
+| Offered | Each named volume that a `volume` mount of the container uses. An anonymous volume is not offered and is listed under `anonymous_volumes` |
+| Listed | `{name}`, with `Mounted at {targets}.` and `{N} running containers mount it.` when any running container, this one included, mounts it |
+| Not selectable | The checkbox is disabled and the reason shown. A driver other than `local`: `Only volumes of the local driver can be exported. A plugin driver can run code on the host when its volume is mounted.` A volume mounted in the container dockmin runs in, or whose `device` path it mounts: `The volume {name} is mounted in the container dockmin runs in. It cannot be exported from dockmin.` A volume that no longer exists: `The volume no longer exists.` |
+| Text | `Choose the named volumes whose files go into the archive. A volume left unchosen is recorded by its mount only.` |
+| No volume | `The container mounts no named volumes.` |
+| Size | Not known until a volume is read. The archive is as large as the chosen volumes |
+| Alert `Volume data can be inconsistent` | Shown when the container is running, paused or restarting, or a running container mounts a listed volume: `This container is {state}. If a running container writes to a chosen volume while the archive is read, the volume data can be inconsistent. A database's files are the usual case. Nothing is stopped.` The first sentence appears only when the container itself is running |
+| Helper | One container for each chosen volume, as in [The helper container](Usage-Volumes#the-helper-container), created when that volume's turn comes and removed when that volume has been read, however that ends |
+| Helper text | `For each chosen volume dockmin creates a container named dockmin-read- followed by twelve characters from the image {first 12 digits of the image id}, which is already on the host. It is never started, mounts the volume read-only, has no network and no capabilities, and is removed when its volume has been read, however that ends.` |
+| No image on the host | The alert `The host has no image to use`: `The helper container is created from an image that is already on the host, and nothing is pulled. Pull or load an image on the host, then review the export again to include volume data.` No volume can be ticked |
+| Credentials in driver options | Removed from each volume's manifest and listed by key ([Credentials in driver options](Usage-Volumes#credentials-in-driver-options)) |
+
+#### Export what is left out
+
+| Left out | Note |
+|---|---|
+| Settings the create form cannot carry | Listed on the confirmation, one sentence for each group, and in `not_exported_fields` |
+| Resource controls and team grants | Not exported |
+| Automation rules and webhooks | Not exported |
+| Image bindings and credential sets | Not exported. The archive records the image reference and digest only |
+| Activity rows | Not exported |
+| Dismissals | Not exported |
+| The image | Not included. Nothing is pulled |
+| Data of volumes that are not chosen | Not read |
+| Data of anonymous volumes and of bind mounts | Not read |
+
+The confirmation lists the sentences for the groups of `not_exported_fields` that apply, then the five entries of `not_exported` each ending with a full stop.
+
+### Export refusals
+
+A refusal before the download starts renders a page at the real status code, with a `Review again` link for `409` and `503`. Nothing is read from a volume and no helper container exists, except where the table says otherwise.
+
+| Condition | Status | Page | Message | Reason |
+|---|---|---|---|---|
+| Not an administrator, an id that is not a full container id, a container that does not exist or is not visible, a container removed after the review | 404 | | Not found | No row |
+| The container is the one dockmin runs in | 409 | `Protected` | `This is the container dockmin runs in. It cannot be exported from dockmin.` | `self_protected` |
+| dockmin's own mounts on the host are not known | 409 | `Protected` | `dockmin cannot establish which volumes its own container mounts on this host, so no container here can be exported until it can.` | `self_protected` |
+| `Seal under a passphrase` is chosen and the passphrases differ | 400 | `Check the request` | `The two passphrases do not match.` | No row |
+| The secret choice is neither `Seal under a passphrase` nor `Leave the values out` | 400 | `Check the request` | `Choose how secret values are handled.` | No row |
+| Values are marked, sealing is chosen and the passphrase is shorter than 12 or longer than 1024 characters | 400 | `Check the request` | `The passphrase must be 12 to 1024 characters.` | `ValidationFailed` |
+| A marked name is not one of the container's variables | 400 | `Check the request` | `A variable marked secret is not one of the container's variables.` | `ValidationFailed` |
+| A chosen volume is not one the container mounts | 400 | `Check the request` | `A chosen volume is not one this container mounts.` | `ValidationFailed` |
+| An export already runs on the environment, or two run in the instance | 429, `Retry-After: 5` | `The export was not started` | `Another export is running, or the instance is at its export limit. Try again when one has finished.` | `export_busy` |
+| Another action holds a chosen volume | 409 | `A volume is busy` | `{Who} started a {action} on it {N} seconds ago and it has not finished. Wait for it to complete, then try again.` | `object_busy` |
+| The form, environment, networks, image or volumes differ from the confirmation, or the dockmin process restarted since it | 409 | `The container changed` | `This container changed since you reviewed it; nothing was exported.` | `changed_since_review` |
+| A chosen volume's driver is not `local` | 409 | `The container cannot be exported` | `Only volumes of the local driver can be exported. A plugin driver can run code on the host when its volume is mounted.` | `plugin_driver` |
+| A chosen volume no longer exists | 409 | `The container cannot be exported` | `The volume no longer exists.` | `volume_gone` |
+| A chosen volume is mounted in the container dockmin runs in | 409 | `Protected` | `The volume {name} is mounted in the container dockmin runs in. It cannot be exported from dockmin.` | `self_protected` |
+| Volumes are chosen and the host has no image | 409 | `The container cannot be exported` | `The host has no image to create the helper container from. Pull or load an image on the host, then try again.` | `helper_image_missing` |
+| A user-defined network the container is attached to cannot be read | 409 | `The container cannot be exported` | `A network the container is attached to could not be read.` | `network_unreadable` |
+| The configuration exceeds a limit of the manifest: 16 user-defined networks, 65,536 characters in one environment value | 409 | `The container cannot be exported` | `This container's configuration cannot be written to an export archive.` | `not_representable` |
+| The host is unreachable, answers unexpectedly, or reports more data than dockmin reads | 503 | The host message | [Host failures](#host-failures) | The host failure reason, or `too_large`. No row when the failure is met on the first read of the container |
+
+- The action in the busy message is `export`. `{Who}` is `You`, `Another user` or, for administrators, the holder's name.
+- The confirmation applies the checks for dockmin's own container and mounts, and for the host. It does not check the review digest, the locks or the limits.
+- The review digest is a keyed hash of the container's form values, including environment values, the user-defined networks, the image reference and the volumes' drivers. The key is held in memory by the dockmin process and the hash reveals no value.
+- A request refused by the page's own checks, before it reaches the service, writes no row.
+- An export that fails after the download started ends the response without the gzip trailer. `container_exported` records `completed` `false` and the reason ([Export rows](#export-rows)).
+- A refusal that reaches the service records a `container_export_started` failure with its reason ([Export rows](#export-rows)).
+
+### Export limits and format version
+
+[Export limits](Usage-Stacks#export-limits) and [Export format version](Usage-Stacks#export-format-version) apply to a container export.
+
+## Import
+
+Import prepares one container from a [container export archive](#export-archive) in a chosen environment: it creates the user-defined networks and volumes the archive needs, fills the volumes, and opens the [create form](#create) filled from the archive. The container is created by that form. Administrators only.
+
+1. Open `Import container` on the container list.
+2. Choose the archive and `Upload and check`. The archive is read in full. Nothing is created.
+3. Open the sealed environment values with the passphrase, or enter each secret value, when the archive holds secrets.
+4. Read the review. Rename a volume whose name is in use, decide each host path, then choose `Check the choices`.
+5. Choose `Create networks and volumes, then open the form`. The networks are created, the volumes are created and filled, and the create form opens.
+6. Review the form and create the container as in [Create](#create).
+
+| Item | Value |
+|---|---|
+| Who | Administrators. A standard user receives `404` on every import route, before a request body is read, and nothing is recorded |
+| Pages | [Import pages](#import-pages) |
+| Accepts | An archive whose manifest `kind` is `container`. A stack archive is refused at upload |
+| Upload | At most 7 GiB as uploaded, within 3,600 seconds, with 15 seconds allowed between body messages ([Import limits](#import-limits)) |
+| Disk | The upload is kept in a private directory under the data directory until the import ends, expires or is discarded. Stack imports use the same directory, the same hold and the same counters ([Import limits](#import-limits)) |
+| Validation | Every member of the archive is checked before anything is created ([Import archive checks](#import-archive-checks)) |
+| Secret values | Opened with the passphrase on the review page, or entered one by one ([Import secret values](#import-secret-values)) |
+| Networks | Each user-defined network the archive names is created from the archive's options when the environment has none of that name, and used as it is when it has ([Import networks](#import-networks)) |
+| Volumes | Each archived volume is created with the `local` driver and filled before the form opens ([Import volumes](#import-volumes)) |
+| Host paths | Each bind source is kept or replaced with a new named volume ([Import host paths](#import-host-paths)) |
+| Name | Not asked on the review. The form's `Name` field is filled from the archive and takes another name when the name is in use ([Import create form](#import-create-form)) |
+| Image | Nothing is pulled by the import. The credential set for the pull is chosen on the create form ([Import image](#import-image)) |
+| Container | Created by the create form, with its validation, [restrictions](#options-restricted-to-administrators) and [job](#create-and-recreate-jobs). The import checks none of them |
+| Overwrites | Nothing. A volume that exists blocks the import until another name is chosen. A network that exists is used as it is and never changed |
+| Owner | The importing administrator owns each network and volume the import creates ([Ownership](#ownership)). No team or other grant is carried |
+| Not carried | The items in [What is left out](#export-what-is-left-out) |
+| Lock | Each archived volume and each replacing volume, while the import runs ([Busy](#busy)) |
+| JSON | None |
+| Recorded | `container_imported`, then the rows of the create ([Import rows](#import-rows)) |
+
+### Import pages
+
+All paths are under `/environments/{id}/containers`.
+
+| Page | Path | Method |
+|---|---|---|
+| Upload form | `/-/import` | `GET` |
+| Upload | `/-/import` | `POST` |
+| Review | `/-/import/{upload_id}` | `GET` |
+| Check the choices, import | `/-/import/{upload_id}` | `POST` |
+| Open the sealed values | `/-/import/{upload_id}/unlock` | `POST` |
+| Discard the upload | `/-/import/{upload_id}/cancel` | `POST` |
+| Create form, filled | `/new?imported={id}` | `GET` |
+
+- `{upload_id}` is 32 lowercase hexadecimal characters. Any other form of at most 64 characters answers `404`; a longer one answers `422`.
+- `Import container` sits beside `Create container` on the container list, for administrators.
+- Every page works without script. Every import page is sent with `Cache-Control: no-store`.
+- The review form posts `action=check` or `action=import`. A post with any other `action` is a check.
+- A review form reads at most 600 fields. A field name is cut to 512 characters and a secret value to 70,000.
+
+#### Import upload
+
+`GET /environments/{id}/containers/-/import`.
+
+| Element | Text |
+|---|---|
+| Heading | `Import container`, with the environment name and badge |
+| Panel `Upload an archive` | `The archive must hold a container written by a container export. It is checked in full before anything is created. You review the networks and volumes it needs, decide what happens to host paths and open the sealed environment values, and the create form then opens filled from the archive. The container is created from that form, not by the import.` |
+| Field `Archive` | Required file input, `.gz`, `.tgz` or `application/gzip`. Help: `A .tar.gz file written by a container export, up to 7 GiB as uploaded. Every member passes the same rules as a volume import: devices, FIFOs, sockets, absolute names, names containing .. and entries below a symbolic link are refused.` |
+| Buttons | `Upload and check`, `Cancel` |
+
+The upload is a multipart `POST` with the fields in this order: `csrf_token`, then `archive`. The token is verified before any byte of the file is read.
+
+| Result | Status | Shown |
+|---|---|---|
+| Archive accepted | `303` | The review |
+| Archive refused, wrong kind, upload refused for size or space | `422` | The upload page, with the message beside `Archive` ([Import archive checks](#import-archive-checks)) |
+| Token missing or wrong, or Origin not accepted | `403` | |
+| The body is not a multipart form of the token followed by one file | `400` | |
+| No body data for 15 seconds, or the body takes over 3,600 seconds | `408`, `Connection: close` | |
+| The body exceeds 7 GiB plus 64 KiB | `413` | |
+
+### Import archive checks
+
+The whole archive is read once, in a worker thread, before the review is shown. The checks are those of a [stack import](Usage-Stacks#import-archive-checks), with these differences.
+
+| Check | Rule |
+|---|---|
+| Kind | `container` on this route |
+| Documents | A container manifest declares none. The first member after `manifest.json` is under `volumes/`, or there is none |
+| Volumes | Each `volumes/{index}/` comes in the manifest's order, holds a `manifest.json` equal to the same volume's section of the top-level manifest, then its entries, then `skipped.json` when present. The tar rules are those of [Accepted and refused entries](Usage-Volumes#accepted-and-refused-entries) |
+| Empty volume | Accepted |
+| Shared limits | 2,000,000 entries and 64 GiB of file data across every volume together |
+| Concurrency | Two archives are validated at once across the process, shared with volume import, stack import and build context validation |
+
+| Condition | Message beside `Archive` |
+|---|---|
+| A stack archive, Compose or Swarm | `The archive holds a stack, not a container.` |
+| A member before `volumes/` other than `manifest.json`, a volume out of order, a member the manifest does not declare | `The archive's members do not match its manifest.` With ` Entry: {name}.` when one entry is at fault |
+| A newer `format_version` | `The archive's format version is {N}; this build reads up to 1.` |
+| More than 7 GiB uploaded | `The archive is larger than the upload limit.` |
+| Less than 256 MiB free on the data volume after the upload's size | `There is not enough free space on the data volume for this upload.` |
+
+The other messages (not gzip, unreadable, too large when extracted, no `manifest.json`, an invalid manifest, a volume manifest that is missing or differs, an entry that breaks a tar rule) are those of [Import archive checks](Usage-Stacks#import-archive-checks).
+
+- The entry named is shown with unprintable characters replaced by `?`, cut to 80 characters.
+- A refused upload is removed from disk at once.
+
+### Import review
+
+`GET /environments/{id}/containers/-/import/{upload_id}`. Nothing is created or recorded. The page reads the held upload and the host, never the request body.
+
+| Section | Content |
+|---|---|
+| Heading | `Review the import`. Subtitle: `Nothing has been created yet. Check what the archive needs, then continue to the create form.` Button `Back to containers` |
+| `The archive` | Environment; Format version (`{N}, written by dockmin {version}`); Exported (time); Source container (the name in the manifest); Size as uploaded; Volume data (`{size} in {N} volumes`); SHA-256 of the uploaded file |
+| Alert `This archive has no integrity protection` | Shown when the archive has no MAC (`secrets` `omitted` or `none`): `Nothing in it can be verified as unmodified: not the form's values, not the networks, not the volume data.` |
+| `Sealed values` | Shown when the archive's `secrets` is `sealed`. [Import secret values](#import-secret-values) |
+| `Networks` | [Import networks](#import-networks) |
+| `Volumes and their data` | [Import volumes](#import-volumes) |
+| `Host paths` | Shown when the form binds a host path. [Import host paths](#import-host-paths) |
+| `Environment variables` | [Import secret values](#import-secret-values) |
+| `Image` | [Import image](#import-image) |
+| `Not in the archive` | Shown when the archive's `not_exported_fields` is not empty. One line for each group, `{reason}: {items}`, with the underscores of the reason replaced by spaces |
+| `What happens` | Two statements ([What the import does](#what-the-import-does)) |
+| Buttons | `Create networks and volumes, then open the form` (absent while the plan has a problem, or when volume data is to be written and the host has no image), `Check the choices`, `Back to containers`, and a separate form `Discard the upload` |
+
+##### What the import does
+
+| Statement |
+|---|
+| `The networks and volumes this import creates become yours; no team or other access is carried from the archive.` |
+| `The container is not created yet. The create form opens filled from the archive; every restriction, the credential picker and the start option apply there as for any container` and, when the name is in use, `, and a container of the archive's name already exists on this host, so the form needs another name`, then `.` |
+
+#### Import networks
+
+| Item | Value |
+|---|---|
+| Table | `Network`, `Driver`, `What happens`, `The archive's settings`. One row for each user-defined network the archive names. With none: `The container joins no user-defined network.` |
+| `The archive's settings` | The flags that are on (`internal`, `attachable`, `IPv6`), each address pool (`Pool {subnet}`, with `gateway {gateway}` and `range {range}` when set), each option (`Option {key}={value}`) and each label (`Label {key}={value}`), or `—` when none. Listed for a network that is created and for one that exists |
+| Missing on the host | `Created from the archive's options` |
+| Present on the host | `Exists and is used as it is`. When the host's network differs from the archive's in the driver, `internal`, IPv6 or the set of subnets: `Exists and is used as it is. It differs from the archive in: {aspects}.`, the aspects being `driver`, `internal`, `IPv6` and `subnets` |
+| Created with | The archive's driver, `internal`, `attachable` and IPv6 settings, address pool, options and labels, and the default address management driver, as the [network create form](Usage-Networks#create) sends them |
+| Checks | The network create form's validation ([Addressing](Usage-Networks#addressing), [Options](Usage-Networks#options)), the check that no label is one dockmin reserves, and a comparison of each address pool with the pools of every network on the host |
+| Cannot be created | `Cannot be created: {problem}` in the row, and `Network {name}: {problem}` in the refusal. The import is not offered and nothing is created. Problems: an address management driver other than the default (`Only the default address management driver is created.`), more than one address pool of a family (`More than one address pool per family.`), a subnet that overlaps an existing network (`its subnet overlaps the existing network {name}.`), and any message of the network form |
+| Existing network | Never changed, whatever it differs in. The container joins it by name |
+| Order | In the archive's order, before any volume |
+| Removed on failure | Each network this import created ([Import failure behaviour](#import-failure-behaviour)) |
+
+#### Import volumes
+
+| Item | Value |
+|---|---|
+| Table | `Archived volume`, `Created as`, `Mounted at`, `Entries`, `Size`. `Created as` is a text input holding the name the volume is created under, defaulting to the archived name |
+| Volumes offered | Archived volumes of driver `local` that a `volume` mount of the form uses |
+| Not written | `Archived volumes that are not written:` lists a volume with a driver other than `local` (`Only volumes of the local driver are written.`) and a volume no mount uses (`No mount of the container uses this volume.`) |
+| Created with | Driver `local`, no driver options and one label, `dockmin.import`, with a value unique to the import. Archived driver options and labels are not applied, so an archive cannot create a volume backed by a path on the host |
+| Written | Before the form opens. A helper container, created from an image already on the host and never started, mounts the volume read-write and receives the files ([Import helper](Usage-Volumes#import-helper)) |
+| Files | Written as archived: numeric owner ids and modes are kept, setuid and setgid bits are cleared, owner names are emptied. The volume's root owner and mode are not applied. Only `user.` extended attributes are applied ([Modes and owners](Usage-Volumes#modes-and-owners)) |
+| Empty volume | A volume with no entries is created empty and needs no helper |
+| Re-validation | Each volume is read from the held file again as it is sent, under the same rules |
+| Name in use | A volume of that name on the host blocks the import. The row reads `A volume with this name already exists and is never written to. Use another name, such as {suggestion}, then choose Check.` The suggestion is the name with the smallest numeric suffix from `-2` that is free |
+| Invalid name | The rules of the [volume create form](Usage-Volumes#create). The message of the rule is shown under the field. Two volumes of the import cannot take one name (`another volume of this import uses this name.`) |
+| Rename | A new name is posted with `Check the choices`. The `volume` mounts of the form that used the archived name use the new one |
+| Helper image | `dockmin creates a helper container from the image {first 12 digits of the image id}, which is already on the host, once for each volume. It is never started, has no network and no capabilities, and is removed when its volume has been written.` With no image on the host and data to write: the alert `The host has no image to use`, `The helper container is created from an image that is already on the host, and nothing is pulled. Pull or load an image on the host, then check the import again.` The import is not offered |
+| Statements | `Each volume is created with the local driver, without the archive's driver options or labels (it carries one label that identifies this import), and written as archived: numeric owner ids and modes are kept, except that setuid and setgid bits are cleared. A container that mounts the volume runs with whatever the files contain.` `If anything cannot be created or written, everything this import created is removed and nothing else changes.` |
+| No data | With no archived volume: `The archive carries no volume data.` Nothing is written and no helper image is needed |
+| Name check | Each volume is checked absent on the host under its lock, when its turn comes, and the created volume must carry this import's `dockmin.import` label. One that exists, or that Docker answers the create with without the label, refuses the import (reason `name_in_use`) and is left untouched |
+
+#### Import host paths
+
+A host path is the source of a `bind` mount of the form.
+
+| Item | Value |
+|---|---|
+| Listed | `Host paths`: for each distinct source, `Mounted at {targets}.` and a choice |
+| Choices | `Keep the path` and `Replace it with a new named volume`, with a name field. None is selected. Each is required |
+| Text | `The container binds these paths on the host. Choose what happens to each. Keeping a path leaves the bind mount as it is; the create form still restricts bind mounts to administrators. Replacing it mounts a new, empty named volume instead, created when the container is.` |
+| Keep | The form holds the bind mount as archived. The import creates no directory and reads no content |
+| Replace | Every mount of that source becomes a `volume` mount of the named volume. The volume is not created by the import: the create form's own flow creates it, empty, when the container is created |
+| Name | Defaults to `{container name}-hostpath-{N}`, `{N}` counting from 1 in the order of the sources, with `container` in place of the name when the name is not a valid volume name. The name must be free on the host and unique within the import |
+| Name in use | `A volume with this name already exists. Use another name, such as {suggestion}, then choose Check.` The import is not offered |
+| Not decided | The import is refused with `Choose what to do with each host path the container binds.` (`409`, reason `paths_undecided`) |
+| Contents | The directory's contents are not in the archive and are not read |
+| Restrictions | A kept bind mount is a [restricted option](#options-restricted-to-administrators), checked by the create form on the final request |
+
+#### Import image
+
+| Item | Value |
+|---|---|
+| Fields | `Reference`, `Archive digest` (`not recorded` when the archive holds none), `On this host` |
+| `On this host` | `The same digest`; `A different digest: {digest}. The form keeps the tag, so a pull resolves whatever the tag names.`; `Not on this host. A pull resolves the tag when it runs, and can return a different digest.`; `The archive recorded no digest.` |
+| Note | `The image is not in the archive. The credential set for a pull is chosen on the create form.` |
+| Pull | By the create form, through the set chosen in `Credential set for the pull`, which binds the image to it ([Credential sets for a pull](#credential-sets-for-a-pull)). The import pulls nothing and binds nothing |
+
+### Import secret values
+
+| Item | Value |
+|---|---|
+| Table | `Environment variables`: `Variable` and `Value`. Names only. A value that is not marked secret reads `Written to the form as plain text`. With no variable: `The archive carries no environment variable.` |
+| Archive with `secrets` `none` | No `Sealed values` panel. Every value is plain |
+| Archive with `secrets` `sealed` | The `Sealed values` panel offers `Passphrase` and `Open the sealed values`. A value can instead be entered in the table |
+| Archive with `secrets` `omitted` | No `Sealed values` panel. The table asks for each secret value |
+| Panel text, not opened | `The archive's secret environment values are sealed under a passphrase. Enter it to open them, or enter each value by hand in the form below. The passphrase is used once and is not stored or shown again. {N} attempts left in this session.` One attempt reads `1 attempt left in this session.` |
+| Panel text, opened | `The sealed environment values were opened with the passphrase. They are held until the create form has been opened, you discard the upload or it expires, and are never shown on this page.` |
+| Field | `Passphrase`, a password field with `autocomplete="off"`. Never put back into a page |
+| Open | `POST /environments/{id}/containers/-/import/{upload_id}/unlock`. The passphrase is applied in a worker thread and used once. The opened values are held in memory with the upload |
+| Success | `303` to the review with the notice `The sealed values were opened.` |
+| Wrong passphrase, a sealed value that was altered, or a modified archive | `422`, the review with `The passphrase did not open the archive. {N} attempts left in this session.` at `Passphrase`. The sealed values stay unopened. The manifest's MAC is verified first, so a modified archive reads as a wrong passphrase |
+| Attempt limit | 5 attempts for each sign-in session, counted for the life of the process, whatever the upload, and shared with stack import: an attempt against either kind comes from the same five. An attempt is taken before the key derivation starts. A success returns it. A failure, and a request that is cancelled, keep it. One key derivation runs at a time in the instance. Further attempts answer `429` with `Too many wrong passphrases in this session. Sign in again to try more, or enter the secret values by hand.` Signing in again starts a new session |
+| Empty passphrase | `422`, `Enter the passphrase.` Not counted |
+| Archive with no sealed values | `422`, `This archive holds no sealed values.` |
+| Entry | One password field `Value of {name}`, `autocomplete="off"`, for each secret not opened. Help: `Not opened. Open the archive above, or enter the value.` for a sealed archive, `The archive carries only the name. Enter the value.` for one that left them out. An opened value reads `Opened from the archive` |
+| Entered values | Posted with `Check the choices` and `Create networks and volumes, then open the form`, normalised to Unicode NFC, held for that request only and never put back into a page. A value of only whitespace counts as not entered. After a check the field reads `Entered. Enter it again to keep it through another check.` |
+| Precedence | An opened value is used in place of an entered one |
+| Required | The import is refused while a secret is neither opened nor entered (`409`, reason `secrets_needed`): `The values of some secrets are neither opened nor entered.` |
+| Opened value | UTF-8 text. Otherwise the import is refused with `A secret value is not UTF-8 text.` |
+| Held | Plain, opened and entered values go to the create form's environment fields and are held in memory with the form's state ([Import create form](#import-create-form)) |
+| Logged, recorded | No passphrase, name or value is logged or recorded. A failed attempt logs `container_import_unlock_failed` with the environment id |
+| Review note | `Values are held in memory on the server until the create form has been opened and are filled into the form's own fields. They are not logged or recorded.` |
+
+The algorithm: [Export sealing](Reference-Security#export-sealing).
+
+### Import confirmation
+
+`POST /environments/{id}/containers/-/import/{upload_id}` with `action=import`. The form carries the CSRF token, `expected_plan`, a name for each volume, a choice and a name for each host path and a value for each secret that is not opened.
+
+| Step | Detail |
+|---|---|
+| 1 | Administrator, and the environment. The upload is held for this user, session and environment, else `The upload is gone` |
+| 2 | The plan is made again from the held archive and the host and compared with `expected_plan`, else `changed_since_review` |
+| 3 | No problem in the plan, every secret opened or entered, every host path decided, else the review again with the refusal ([Import refusals](#import-refusals)) |
+| 4 | The form's values are built from the archive ([Import create form](#import-create-form)) |
+| 5 | The helper image, when volume data is to be written |
+| 6 | Each archived volume and each replacing volume is locked, without waiting |
+| 7 | Each missing network is created, in the archive's order |
+| 8 | Each replacing volume is checked absent. Each archived volume is then checked absent, created, and written, one at a time |
+| 9 | In one transaction: an access control for each created network and volume, owned by the importing administrator. A control left by an earlier volume of the same name is replaced |
+| 10 | The form's values are held. The held upload is removed |
+| 11 | The import answers `303` to `/environments/{id}/containers/new?imported={id}` with the notice `Created {N} networks and {N} volumes. Review every value, then create the container.` (`network` and `volume` when the count is 1) |
+
+| Item | Value |
+|---|---|
+| Plan binding | `expected_plan` is a keyed SHA-256 over the archive's digest, the container's name, the image reference and its status, whether the name is in use, each network (name, driver, action, differences, problem, flags, address pools, options, labels), each volume (source, chosen name, prefix, entries, whether the name is in use, problem), the skipped volumes, the host path sources and mount targets, the environment names and secret flags, and the helper image. The key is random for each process and is never stored, so a restart between the review and the confirmation answers `changed_since_review` |
+| Not in the plan | The choice and the name for each host path, and the secret values. Deciding them does not change the plan |
+| Rename | A volume's name is in the plan. `Create networks and volumes, then open the form` after a rename without a check answers `The plan changed since you reviewed it; nothing was changed.` (`409`, reason `changed_since_review`) |
+| Control claim | A claim that cannot be saved is logged as `container_import_control_claim_failed` and the import continues. The object has no control, and the row records `controls_created` `0` |
+| Held upload | Removed once any object has been created, whether the import then succeeds or fails. Kept after a refusal that created nothing |
+| Recorded | One `container_imported` row for each confirmation that reaches the service ([Import rows](#import-rows)) |
+
+### Import create form
+
+`GET /environments/{id}/containers/new?imported={id}`. The id is 32 lowercase hexadecimal characters and is the only import state in the URL.
+
+| Item | Value |
+|---|---|
+| Held state | The form's field values, including environment values and secret values, kept in memory under the id |
+| Contents | The archive's form fields; the environment rows at their archived positions; `Name` from the archive when the archived form has none; each `volume` mount renamed to the name its volume was created under; each replaced host path as a `volume` mount of the new volume's name. Only fields the form knows are kept |
+| Usable by | The user, the session and the environment that made it |
+| Lifetime | 30 minutes from the import, not extended by use |
+| Held | One for each user and environment, so a newer import replaces the earlier one. Eight in all; the oldest is dropped past eight |
+| Gone | At a restart of dockmin, at expiry, when replaced, and when the create starts |
+| Precedence | `?imported` replaces `?template`. Values of the import replace those of `?from` |
+| Not held | An id that is unknown, expired, of another session, user or environment, or not 32 hexadecimal characters: a blank form with the notice below |
+| Hidden field | `imported_ref` on the form and the review, carrying the id. A refused review or create shows the form again with every posted value and keeps the state |
+| Released | When the form's create is accepted: the job has started, or the container exists |
+| Not checked | The import does not check the form's values. The form's validation, the [restrictions](#options-restricted-to-administrators), the self-protection checks, the credential choice and the `Start` option run on the final request, as for any container |
+| `Start` | The archive's value, editable. It decides whether the container is started after it is created |
+| `Name` | In use on the host: the create is refused beside `Name` (`409`, `A container with this name already exists.`, [Create results](#create-results)). The review states it beforehand |
+
+| Element | Text |
+|---|---|
+| Panel, held | Heading `Imported from the archive of {name}`. `Exported {time}. Review every value before you create the container. Host restrictions, the credential choice for the image and the start option apply as for any container.` Then `{N} networks created: {names}.`, `{N} volumes created and filled: {names}.`, `{N} environment variables filled in, {N} of them secret.` (`network`, `volume` and `variable` when the count is 1) and one line for each group of `not_exported_fields` |
+| Panel, not held | Heading `The imported values are no longer held`. `The form is blank. Import the archive again to fill it; networks and volumes the earlier import created stay on the host.` |
+
+| `not_exported_fields` reason | Line begins |
+|---|---|
+| `labels_dropped` | `Not exported, stack labels are not carried: ` |
+| `restricted` | `Not exported, only administrators may set them: ` |
+| `withheld` | `Not exported, withheld from the exporting user: ` |
+| `not_copied` | `Not exported, the create form cannot set them: ` |
+| `dropped_invalid` | `Not exported, the values were not valid in the form: ` |
+| `anonymous_volumes` | `Anonymous volumes are created new and empty at: ` |
+| `converted` | `Converted to the form's own terms: ` |
+| Any other | `Not exported: ` |
+
+- The panel lists only the networks and volumes this import created. A network that existed is not listed.
+- Importing the archive again finds the volumes of the first import in use. They are renamed on the review or removed first.
+
+### Import failure behaviour
+
+| Stage | Result |
+|---|---|
+| Before the first object is created | Nothing is changed. The upload stays held |
+| A network or volume cannot be created, or a volume cannot be written | Every network and volume this import created is removed, in reverse order. A volume is removed without force. Only an object this import created is removed. The page answers `502`, `The import failed`: `The archive's networks and volumes could not be created. Every object this import created was removed.` The upload is removed |
+| An object cannot be removed | The same page: `The archive's networks and volumes could not be created. These could not be removed; remove them from the networks and volumes lists: {kind name, ...}.` The row records them in `objects_kept` |
+| Docker refuses a create | `502`, `Docker refused the request`, with `Docker refused this network configuration.` or `Docker refused this volume configuration.` Objects created before it are removed. An administrator sees the Engine's text under the message |
+| A name is in use when its turn comes | The objects created before it are removed (`409`). The review is shown with the refusal when nothing had been created. Otherwise the upload has been removed and the page reads `The upload is gone` |
+| The request is cancelled or the client leaves | The objects created are removed. A failure row with reason `interrupted` is written on a session of its own |
+| The helper container | Removed when its volume has been written, however that ends |
+| The form's values | Held only after every object was created and every control claimed |
+
+### Import refusals
+
+A refusal at the confirmation renders the review again at the status shown, with the error summarised at the top, unless the table names another page. A refusal that created nothing keeps the upload held.
+
+| Condition | Status | Page | Message | Reason |
+|---|---|---|---|---|
+| Not an administrator, an environment or upload id of the wrong form | 404 | | Not found | No row |
+| The upload is not held for this session, user and environment, was discarded, or is a stack archive | 409 | `The upload is gone` | `This upload is no longer held. Upload the archive again; nothing was changed.` Link `Upload the archive again` | `upload_gone` |
+| The plan differs from the review's | 409 | The review | `The plan changed since you reviewed it; nothing was changed.` | `changed_since_review` |
+| A network cannot be created, or a volume name is in use, invalid or repeated | 409 | The review | `Network {name}: {problem}; Volume {name}: {problem}; Host path {path}: {problem}; ...` for up to ten, as `Volume {name}: a volume with this name already exists.` for a name in use | `collision` |
+| A secret is neither opened nor entered | 409 | The review | `The values of some secrets are neither opened nor entered.` | `secrets_needed` |
+| A host path has no choice | 409 | The review | `Choose what to do with each host path the container binds.` | `paths_undecided` |
+| The upload is already being imported | 409 | The review | `This upload is already being imported.` | `import_running` |
+| The host has no image for the helper | 409 | The review | `The host has no image to create the helper container from. Pull or load an image on the host, then try again.` | `helper_image_missing` |
+| An opened value is not UTF-8 | 409 | The review | `A secret value is not UTF-8 text.` | `ValidationFailed` |
+| A volume or network of the name exists when its turn comes | 409 | The review when nothing had been created, else `The upload is gone` | `A volume with this name already exists.` or `A network with this name already exists.` | `name_in_use` |
+| Another action holds an archived or replacing volume | 409 | `An object is busy` | The message of [Busy](#busy), the action being `import` | `object_busy` |
+| Docker refuses a network or volume create | 502 | `Docker refused the request` | The refusal of the previous section | `engine_rejected` |
+| The host is unreachable, or did not answer in time | 503 | The host message | [Host failures](#host-failures) | `unreachable`, `outcome_unknown` |
+| Objects were created and the import then failed | 502 | `The import failed` | [Import failure behaviour](#import-failure-behaviour) | [Failure reasons](Administration-Activity#container-import-rows) |
+
+### Import limits
+
+| Limit | Value |
+|---|---|
+| Upload | 7 GiB as uploaded, with 64 KiB of multipart framing |
+| Upload time | 3,600 seconds for the whole body; 15 seconds without a body message. The 256 KiB body cap and 30 second deadline of every other route are unchanged ([Body size](Reference-Deployment#body-size)) |
+| Free space | At least 256 MiB free on the data volume before the first byte, plus the declared length when the request has one, and after every write |
+| Entries | 2,000,000 across every volume |
+| File data | 64 GiB across every volume |
+| Volumes | At most 64, the limit of the manifest |
+| Validation at once | 2 archives across the process, shared with volume import, stack import and build context validation |
+| Held uploads | 1 for each user and kind, 4 in all, 30 minutes, shared with stack import. A container upload and a stack upload by the same user are held together. A newer upload by the same user of the same kind replaces the earlier one; the oldest is dropped past four. An upload whose import is running is never dropped and does not expire |
+| Removed | On a refused archive, a failed upload, a newer upload by the same user, discard, expiry, shutdown, and at start, when the whole directory is deleted. When any object has been created, and when the import succeeds |
+| Usable by | The user, the session and the environment that uploaded it |
+| Unlock | 5 attempts for each session, shared with stack import |
+| Held form state | 8 in all, 1 for each user and environment, 30 minutes, in memory |
+| Write stall | The import fails when the host accepts no byte for 60 seconds. The host's reply is waited for 600 seconds |
+| Write time | No total limit |
+
+The held file is `{data directory}/stack-import/{32 hexadecimal digits}.tar.gz`, mode `0600` ([Data directory](Reference-Deployment#data-directory)). The reverse proxy limits are in [Deployment](Reference-Deployment#reverse-proxy-limits-for-stack-imports).
+
+### Import format versions
+
+| Item | Value |
+|---|---|
+| Read | `format_version` `1`, and every earlier version a later release reads |
+| Newer archive | Refused when the `format_version` of the manifest, or of a volume manifest in it, is above the version the release knows. The message names the version: `The archive's format version is {N}; this build reads up to 1.` |
+| Written | [Export manifest](#export-manifest) |
+
 ## Terminal
 
 1. Open a running container's page and select `Open terminal`.
@@ -1778,6 +2365,31 @@ Failure reasons: `verification_failed` (written by `container-updater`), `cancel
 | `rule_id`, `rule_name` | The automation that fired |
 
 No row is written when the original could not be restored (`rollback_failed` on the `container_recreated` row).
+
+### Export rows
+
+| Action | Target | Written |
+|---|---|---|
+| `container_export_started` | The container's full id | After every check that can refuse the export has passed and the archive's manifest is sealed, before any volume is read, and as a failure when the export is refused after the request reached the service |
+| `container_exported` | The container's full id | When the download ends, by completion, failure or client disconnect, for every export that wrote a successful `container_export_started` |
+
+| Detail key | Present when |
+|---|---|
+| `format_version` | Every row |
+| `environment`, `secret_values`, `secrets`, `networks`, `bind_mounts`, `volumes`, `not_exported_groups`, `running` | Once the export was checked: counts, the secret mode (`none`, `sealed` or `omitted`) and whether the container is running, paused or restarting. `container_exported` repeats them |
+| `bytes`, `skipped`, `volumes_copied`, `completed` | `container_exported`: the download ended |
+| `holder_action` | Failure row for a busy volume |
+| `reason`, `message` | Failure rows |
+
+The row holds counts and the secret mode, never a variable name, a value, a path or a passphrase. The keys and reasons: [Activity](Administration-Activity#container-export-rows).
+
+### Import rows
+
+| Action | Target | Written |
+|---|---|---|
+| `container_imported` | The archived container's name, cut to 255 characters | Once for each confirmation that reaches the service, when it ends: success, or failure. The upload, the review, the passphrase and the discard write none |
+
+The row holds counts, the names of the networks and volumes it removed or could not remove, and no variable name, value, path or passphrase. The container is created by the create form, which writes `container_created` ([Create and duplicate](#create-and-duplicate)). The keys and reasons: [Activity](Administration-Activity#container-import-rows).
 
 ### Terminal and attach
 

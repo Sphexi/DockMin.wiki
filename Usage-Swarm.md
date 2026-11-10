@@ -7,7 +7,7 @@ dockmin manages the services, tasks, nodes, configs and secrets of a Docker Swar
 | Environment type | `swarm`, recorded by the connection test and the status refresh ([Recorded values](Usage-Environments#recorded-values)) |
 | Objects | Services, tasks, nodes, configs, secrets, and the stack namespaces that group them |
 | Managed here | Create, edit, scale, force update, roll back and remove services; change node availability; create and remove configs and secrets |
-| Managed on the stack pages | Create, deploy, redeploy, remove, forget and adopt Swarm stacks ([Stacks](Usage-Stacks#swarm-stacks)) |
+| Managed on the stack pages | Create, deploy, redeploy, remove, forget and adopt Swarm stacks ([Stacks](Usage-Stacks#swarm-stacks)). Export is described here ([Export (Swarm stacks)](#export-swarm-stacks)) |
 | Read only | Tasks, stack namespaces that are not managed, cluster facts |
 | Not managed | Creating, joining, leaving or unlocking a swarm; promoting, demoting, labelling or removing nodes; secret drivers; config templating; label edits on configs and secrets; removal of volumes |
 | JSON API | None. Swarm pages are HTML only, Swarm stacks included |
@@ -62,14 +62,16 @@ All paths are under `/environments/{id}/swarm`. The sidebar's `Swarm` section li
 | Stack list | `/stacks` | `GET` |
 | Stack | `/stacks/{namespace}?tab={tab}` | `GET` |
 | Stack access control | `/stacks/{namespace}/access`, `/stacks/{namespace}/access/delete` | `POST` |
-| Stack create, check, edit, files, redeploy, remove, forget, adopt, progress, dismiss and restore, and reveal of a secret variable | `/stacks/-/…` and `/stacks/{namespace}/…` | [Swarm stack pages and routes](Usage-Stacks#swarm-stack-pages-and-routes) |
+| Stack export confirmation | `/stacks/{namespace}/export` | `GET` |
+| Stack export download | `/stacks/{namespace}/export` | `POST` |
+| Stack create, check, edit, files, redeploy, remove, forget, adopt, import, progress, dismiss and restore, and reveal of a secret variable | `/stacks/-/…` and `/stacks/{namespace}/…` | [Swarm stack pages and routes](Usage-Stacks#swarm-stack-pages-and-routes) |
 
 - `{service_id}`, `{task_id}`, `{node_id}` and `{object_id}` are 25 lower-case letters and digits. Any other form of at most 128 characters, including a name, answers `404` for every role, before any call to the host. A longer segment answers `422`.
 - `{namespace}` is `[A-Za-z0-9][A-Za-z0-9_.-]{0,62}`. Any other form answers `404`.
 - `{tab}` of a service is `overview` (default), `configuration`, `tasks`, `logs`, `automation` or `access`. `{tab}` of a config, a secret or a namespace that is not managed is `overview` or `access`; `{tab}` of a managed stack is `overview`, `file`, `variables`, `files`, `logs`, `automation` or `access`. Any other value answers `404`. `access` answers `403` to standard users.
 - Every `POST` carries the CSRF token. A form larger than 256 KiB in total answers `413`.
 - Every Swarm page and redirect is sent with `Cache-Control: no-store`.
-- A `POST` redirects (`303`) on success, with a notice: to the service after create, edit, scale, force update and roll back; to the list after a remove; to the node after an availability change; to the new object after a config or secret create. A refusal renders a page at the real status code, with a `Review again` link for `409`, `502` and `503`.
+- A `POST` except the Swarm stack export download redirects (`303`) on success, with a notice. The download answers `200` with the archive. The redirects go: to the service after create, edit, scale, force update and roll back; to the list after a remove; to the node after an availability change; to the new object after a config or secret create. A refusal renders a page at the real status code, with a `Review again` link for `409`, `502` and `503`.
 - Every confirmation lists its targets by name with a count: service remove, scale, roll back and force update; config and secret remove; node availability; Swarm stack forget, remove and redeploy ([Confirmations](Contributing-Frontend-Conventions#confirmations)).
 - Below 40rem these list columns are hidden: services `Mode`, `Image`, `Stack`, `Ports`, `Updated`; configs and secrets `Stack`, `Created`; Swarm stacks `Last operation`, `Services`, `Configs`, `Secrets`, `Networks`.
 - Swarm routes have no JSON form.
@@ -154,7 +156,7 @@ Services, configs, secrets and networks are decided in this order, as containers
 | Ports | One outlined chip per port: `{published}→{target}/{protocol}`, with `(host)` for host mode |
 | Updated | Age, and the update state while it is not `completed` |
 | Actions | `Details` for everyone; `Remove` for users with write access |
-| Order | Name, ignoring case, then id |
+| Order | Name, ignoring case, then id. The Name, Mode, Replicas, Image, Stack and Updated headers sort the list ([Sorting](#sorting)) |
 | Page size | 25 by default; `limit` 1 to 500. Outside the range answers `422` |
 | Paging | `cursor`; an invalid cursor answers `400` |
 | Count | `N services`, or `N services match these filters, of M you can see` |
@@ -167,6 +169,21 @@ Services, configs, secrets and networks are decided in this order, as containers
 | Stack | `stack` | At most 128 characters. Case-insensitive exact match on the stack name |
 
 An invalid filter replaces the table with the message and answers `400`. Filters survive paging. A host that cannot be read replaces the table with an error and answers `503`.
+
+#### Sorting
+
+The rules of [Sorting](Usage-Containers#sorting) apply: `sort` and `dir`, the header links, the cursor, and the `400` answers (`Sort by one of the listed columns.`, `Choose ascending or descending.`, `The page link is not valid.`).
+
+| Column | `sort` | Orders by | Empty value |
+|---|---|---|---|
+| Name | `name` | Name, ignoring case | None |
+| Mode | `mode` | Mode, ignoring case | None |
+| Replicas | `replicas` | Desired replicas: the count in the service's status, else the configured count | A global or job service with no status |
+| Image | `image` | Image as shown, ignoring case | A service with no image |
+| Stack | `stack` | Stack name, ignoring case | A service with no stack |
+| Updated | `updated` | Time of the last update | A time that cannot be read |
+
+Default order: `name` ascending, then id. Empty values come first ascending and last descending. Filters apply before the sort.
 
 ### Service page
 
@@ -542,6 +559,7 @@ When dockmin runs as a Swarm service, the service that runs its container, the S
 |---|---|
 | Edit (apply), scale, force update, roll back, remove, image update and credential renewal of the service | Refused for every role at the action: `409`, the page `Protected`: `This service runs the container dockmin runs in. It cannot be changed or removed from dockmin; restart dockmin from Administration > Instance.` Recorded as a failure with reason `self_protected`. The confirmations open |
 | Swarm stack remove, deploy, redeploy that would change the service | Refused at the action for every role. `The stack {name} contains the container dockmin runs in. It cannot be stopped, removed or redeployed from dockmin; restart dockmin from Administration > Instance.` A line that keeps the service as it is does not refuse |
+| Swarm stack export | Refused for every role, on the confirmation and on the download, when a service of the namespace is the one that runs the container: `The stack {name} contains the container dockmin runs in. It cannot be exported from dockmin.` Recorded as a failure with reason `self_protected` |
 | Availability change to `drain` on the node that runs the container | Refused: `This node runs the container dockmin runs in. It cannot be drained from dockmin, because the container would be stopped; restart dockmin from Administration > Instance after moving it.` `pause` and `active` are allowed |
 | Automations | Skipped with the reason `self_protected` ([Self-protection](Operations-Automation#self-protection)) |
 
@@ -665,10 +683,23 @@ A config is a named piece of content that services read as a file. It is not sec
 |---|---|
 | List columns | Name (with short id), Stack, Created, Actions (`Details`; `Remove` for users with write access) |
 | List filters | `q` name contains (at most 128 characters, case-insensitive), `stack` (at most 128 characters, case-insensitive exact). Page size 25 by default; `limit` 1 to 500 |
+| List sorting | The Name, Stack and Created headers sort the list ([Sorting configs and secrets](#sorting-configs-and-secrets)). Default `name` ascending, then id |
 | Config page | Name, id, created, updated, stack, the services that use it (`Used by`), content, labels. Tab `Access` for administrators |
 | Content shown | The first 64 KiB, when the content is UTF-8 without control characters other than tab, line feed and carriage return (`Only the start is shown.` beyond that). Otherwise `Binary content, {size}. It is not shown.` and nothing is shown |
 | Immutable | A config cannot be changed after it is created; create a new one to replace it. Labels cannot be edited |
 | Templating | Not offered. A config templated by Docker shows its stored text |
+
+### Sorting configs and secrets
+
+The rules of [Sorting](Usage-Containers#sorting) apply to both lists: `sort` and `dir`, the header links, the cursor, and the `400` answers (`Sort by one of the listed columns.`, `Choose ascending or descending.`, `The page link is not valid.`).
+
+| Column | `sort` | Orders by | Empty value |
+|---|---|---|---|
+| Name | `name` | Name, ignoring case | None |
+| Stack | `stack` | Stack name, ignoring case | An object with no stack |
+| Created | `created` | Creation time | A time that cannot be read |
+
+Default order: `name` ascending, then id. Empty values come first ascending and last descending. Filters apply before the sort.
 
 ### Create a config
 
@@ -706,6 +737,7 @@ A secret is a named value that services read as a file. Its value is write-only.
 | Value | Never stored, logged, echoed or rendered by dockmin, administrators included. No route returns it. Docker does not return it either |
 | Stored by | Swarm, in its encrypted cluster store |
 | List and page | Name, id, created, updated, stack, the services that use it, labels. No value, size or hash |
+| List sorting | As for configs ([Sorting configs and secrets](#sorting-configs-and-secrets)) |
 | Immutable | A secret cannot be changed after it is created. Labels cannot be edited |
 | Drivers, templating | Not offered |
 | Used in a service | As a file in the service's containers. Attaching one needs write access to it. A user with write access to a service can read the secrets already attached to it ([Access](#access)) |
@@ -789,6 +821,139 @@ The result page shows the reason and the path. The paste form stays available.
 
 - An environment entry with no value, or a name set twice, is `no_translator_row`.
 
+## Export (Swarm stacks)
+
+Export downloads a managed Swarm stack as one gzip archive of its file, variables, companion files, build contexts and the data of the volumes chosen on the manager. Administrators only. Secret values are sealed under a passphrase or left out. Everything else in the archive is plain text.
+
+1. Open `Export` on the stack page.
+2. Read the confirmation.
+3. Choose to seal the secret values or leave them out, enter the passphrase twice when sealing, and tick the volumes whose data goes into the archive.
+4. Choose `Download archive`. The browser saves `stack-{namespace}-{YYYYMMDDTHHMMSSZ}.tar.gz`.
+
+| Item | Value |
+|---|---|
+| Who | Administrators. A standard user receives `404` on both routes and nothing is recorded |
+| Environment | A Swarm manager ([Environments](#environments)). Any other environment answers `404` |
+| Stack | A managed Swarm stack. A name that folds to its name reaches it. A namespace that is not managed answers `404`; [adopt](Usage-Stacks#adopt-a-swarm-stack) it first. dockmin's own stack is refused |
+| Archive | The layout, manifest, limits and format version of [Export](Usage-Stacks#export-archive), with `kind` `swarm_stack`, `stack.stack_kind` `swarm` and `description` `Swarm stack {name}` |
+| Secret values | The secret variables and secret companion files that dockmin stores, sealed or left out ([Export secret values](Usage-Stacks#export-secret-values)). The cluster's configs and secrets are not read, and Swarm secret values that exist only in the cluster are not exported |
+| Build contexts | Included when the stack's record holds any ([Export archive](Usage-Stacks#export-archive)) |
+| Volumes | Chosen one by one. Only volumes visible on the manager are offered ([Volumes](#export-volumes)) |
+| Running tasks | Nothing is stopped. The confirmation names the running containers visible on the manager and states that volume data can be inconsistent |
+| Writes | Nothing on the cluster. One helper container on the manager for each chosen volume, created and removed. Nothing on dockmin's disk |
+| Output | `application/gzip`, `Content-Disposition: attachment`, `Cache-Control: no-store`, `X-Content-Type-Options: nosniff` |
+| Lock | The stack by its folded name and each chosen volume, from the confirmed download until it ends ([Locks and busy](#locks-and-busy)) |
+| Concurrency | One export at a time on an environment, two in all, shared with volume, Compose stack and container exports ([Export limits](Usage-Stacks#export-limits)) |
+| Import | [Import (Swarm stacks)](#import-swarm-stacks) |
+| Recorded | `stack_export_started` and `stack_exported`, with `stack_kind` `swarm` ([Activity](Administration-Activity#stack-export-rows)) |
+
+### Export confirmation (Swarm stacks)
+
+`GET /environments/{id}/swarm/stacks/{namespace}/export`. Nothing is created, locked or recorded. The elements are those of the [Compose confirmation](Usage-Stacks#export-confirmation), with these differences:
+
+| Element | Text |
+|---|---|
+| Heading | `Export swarm stack {name} on {environment}?` |
+| `Left out` | The Compose list, and `The values of Swarm secrets that exist only in the cluster: Docker does not return them, so only secret variables and secret files that dockmin stores can travel` |
+| Alert `The stack is running` | The Compose text, ending `Nothing is stopped. Only the tasks on this manager node are visible here.` |
+| Line when none runs | `No running container of this stack is visible. Tasks on other nodes cannot be seen from the manager.` |
+| No volume | `No volume of this stack is visible on the host. A Swarm stack's volumes are created on the nodes that run its tasks; only the manager's are visible here.` |
+
+#### Export volumes
+
+| Item | Value |
+|---|---|
+| Offered | Volumes on the manager that carry the stack's namespace label, and named volumes mounted by the stack's task containers that are visible on the manager. At most 64; more are counted and cannot be chosen |
+| Other nodes | A volume that exists only on another node is not offered and is not exported |
+| Not selectable, helper, size, consistency | As [Export volumes](Usage-Stacks#export-volumes) |
+| Running containers | The stack's containers visible on the manager, in state `running`, `paused` or `restarting` |
+
+### Export refusals (Swarm stacks)
+
+The refusals, statuses, titles and messages are those of [Export refusals](Usage-Stacks#export-refusals), with these differences:
+
+| Condition | Status | Message | Reason |
+|---|---|---|---|
+| The environment is not a Swarm manager the user can see | 404 | Not found | No row |
+| A service of the namespace is the one that runs the container dockmin runs in | 409, page `Protected` | `The stack {name} contains the container dockmin runs in. It cannot be exported from dockmin.` | `self_protected` |
+| Another action holds the stack, by its folded name, or a chosen volume | 409, page `This stack is busy` | `{Who} started a {action} on it {N} seconds ago and it has not finished. Wait for it to complete, then try again.` The action is `export` | `object_busy` |
+| The manager is no longer an active Swarm manager, or its swarm is locked | 503 | `This environment is not an active Swarm manager, or its swarm is locked.` | The host failure reason |
+
+## Import (Swarm stacks)
+
+Import creates one managed Swarm stack from a stack export archive, creates and fills its volumes on the manager, and starts its first deployment. Administrators only. The pages, checks, review, passphrase, host paths, credential choices, confirmation, failure behaviour and limits are those of [Import (Compose)](Usage-Stacks#import-compose), with the differences below.
+
+1. Open `Import stack` on the Swarm stack list.
+2. Choose the archive and `Upload and check`. Nothing is created.
+3. Open the sealed values with the passphrase, or enter each secret value, when the archive holds secrets.
+4. Read the review. Change the name if a name is in use, decide each host path, and choose a credential set for each image, then choose `Check the choices`.
+5. Choose `Import stack`. The stack, its volumes and their data are created, and the progress page of the first deployment opens.
+
+| Item | Value |
+|---|---|
+| Who | Administrators. A standard user receives `404` on every import route, before a request body is read, and nothing is recorded |
+| Environment | A Swarm manager ([Environments](#environments)). Any other environment answers `404` |
+| Accepts | An archive whose manifest `kind` is `swarm_stack`. A Compose stack archive is refused at upload: `The archive holds a Compose stack. Import it from the Compose stacks list.` A container archive is refused: `The archive holds a container. Import it from the Containers list.` A Swarm stack imports only into a Swarm environment |
+| Pages | [Import pages (Swarm stacks)](#import-pages-swarm-stacks) |
+| Objects | Services, networks, configs and secrets of the stack, and its volumes ([Import review (Swarm stacks)](#import-review-swarm-stacks)) |
+| Secret values | The secret variables and secret companion files that were exported. Swarm secrets that existed only in the cluster are not in the archive |
+| Volumes | Created and filled on the manager the environment connects to ([Import volumes (Swarm stacks)](#import-volumes-swarm-stacks)) |
+| Deploy | Starts as a stack job on the Swarm routes, through the Engine ([Swarm stack deployment](Usage-Stacks#deploy-and-redeploy-a-swarm-stack)) |
+| Owner | The importing administrator. No team or other grant is carried |
+| Upload, validation, hold, limits | As [Import (Compose)](Usage-Stacks#import-compose): 7 GiB as uploaded, 3,600 seconds, held 30 minutes |
+| Recorded | `stack_imported` with `stack_kind` `swarm`, then `stack_deployed` ([Activity](Administration-Activity#stack-import-rows)) |
+
+### Import pages (Swarm stacks)
+
+All paths are under `/environments/{id}/swarm/stacks`.
+
+| Page | Path | Method |
+|---|---|---|
+| Upload form | `/-/import` | `GET` |
+| Upload | `/-/import` | `POST` |
+| Review | `/-/import/{upload_id}` | `GET` |
+| Check the choices, import | `/-/import/{upload_id}` | `POST` |
+| Open the sealed values | `/-/import/{upload_id}/unlock` | `POST` |
+| Discard the upload | `/-/import/{upload_id}/cancel` | `POST` |
+
+- `{upload_id}` is 32 lowercase hexadecimal characters. Any other form of at most 64 characters answers `404`; a longer one answers `422`.
+- `Import stack` sits beside `Create stack` on the Swarm stack list, for administrators.
+- The texts of [Import (Compose)](Usage-Stacks#import-pages) apply, with `Swarm stack` for `Compose stack`. The upload page reads `The archive must hold a Swarm stack written by a stack export.`
+- The upload route's body cap and deadline are those of the Compose route ([Import limits](Usage-Stacks#import-limits)).
+- The progress page after an import is `/environments/{id}/swarm/stacks/-/jobs/{job_id}`.
+
+### Import review (Swarm stacks)
+
+| Section | Difference |
+|---|---|
+| `The archive` | Kind `Swarm stack` |
+| `Objects it creates` | `service`, `network`, `config`, `secret`. A config or secret reads `named when it is deployed` in `Note`. A network that is `external` is not listed |
+| `Name` | Checked against the [Compose stack name](Usage-Stacks#stack-names) grammar, lower case only. A name that breaks it, including an archived name with upper case letters, is shown with the message beside `Name`, and `Import stack` is refused until the name follows it |
+| Collisions | `stack`, `volume`, `network`, `service`, `config`, `secret`. Texts: `A service with this name already exists and does not belong to this stack.` and the same for `config` and `secret`. A Swarm namespace, a Compose project and a stack of either kind with the name in any case is a `stack` collision. |
+| Images | One picker for each image the file names ([Swarm images and credentials](Usage-Stacks#swarm-images-and-credentials)) |
+| Host paths | The same choices, with the text of the Compose review, for every bind source and every volume `device` of the translated services ([Import host paths](Usage-Stacks#import-host-paths)). The import creates no directory |
+| Digest | `On this host` reports the digest the manager holds for the reference |
+
+### Import volumes (Swarm stacks)
+
+| Item | Value |
+|---|---|
+| Where | On the manager the environment connects to. A Swarm service whose task runs on another node does not see the volume |
+| Created with | Driver `local`, the label `com.docker.stack.namespace` set to the stack name and the label `dockmin.import`, with a value unique to the import. Archived labels and driver options are not applied. A volume Docker answers the create with that lacks the `dockmin.import` label is refused as a name in use and left untouched |
+| Written | Before the stack record is stored, through a helper container on the manager ([Import volumes](Usage-Stacks#import-volumes)) |
+| Matching, data rules, helper | As [Import volumes](Usage-Stacks#import-volumes) |
+| First deployment | The [existing-object check of a Swarm stack](Usage-Stacks#swarm-objects-that-already-exist) accepts a volume this import created only with the creation time the manager reported then. A project volume the import did not create, such as one a failed first deployment made, is judged by the namespace label, so a failed first deployment can be retried. The binding ends when the first deployment succeeds, when the stack is removed or forgotten, and when the import fails |
+| After a restart before the first deployment | The binding is gone. A volume is accepted when its `com.docker.stack.namespace` label equals the stack name in any case and it has no access control of its own |
+
+### Import refusals (Swarm stacks)
+
+The refusals, statuses, pages, messages and reasons are those of [Import refusals](Usage-Stacks#import-refusals), with these differences:
+
+| Condition | Status | Message |
+|---|---|---|
+| The environment is not a Swarm manager the user can see | 404 | Not found. No row |
+| The manager is no longer an active Swarm manager, or its swarm is locked | 503 | `This environment is not an active Swarm manager, or its swarm is locked.` |
+
 ## Locks and busy
 
 One action runs on an object at a time. A second is refused at once; it does not wait.
@@ -800,6 +965,7 @@ One action runs on an object at a time. A second is refused at once; it does not
 | Availability change | The node |
 | Create | Nothing. Docker answers a duplicate name with a conflict (`409`, reason `name_in_use`) |
 | Create, save, deploy, redeploy, remove, forget, adopt and reconstruct of a Swarm stack | The stack, and for deploy, redeploy and remove each existing service, config and secret they touch ([Swarm stack locks](Usage-Stacks#swarm-stack-locks)) |
+| Export of a Swarm stack | The stack, and each volume chosen ([Swarm stack locks](Usage-Stacks#swarm-stack-locks)) |
 | Review, confirmations, reads | Nothing |
 
 Message: `{Who} started a {action} on it {N} seconds ago and it has not finished. Wait for it to complete, then try again.` (`409`, title `This object is busy`, reason `object_busy`). `{Who}` is `You`, `Another user` or, for administrators, the holder's name. The action is `update`, `scale`, `force_update`, `rollback`, `remove`, `availability`, or, for `container-updater`, `update_image` or `refresh_credentials`. The holders follow the table in [Busy](Usage-Containers#busy).

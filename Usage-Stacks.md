@@ -60,6 +60,9 @@ All paths are under `/environments/{id}/stacks`.
 | Remove confirmation with volumes | `/{name}/remove?volumes=1` | `GET` |
 | Force remove confirmation (also removes containers) | `/{name}/remove?orphans=1`, and `/{name}/remove?volumes=1&orphans=1` | `GET` |
 | Forget confirmation, forget | `/{name}/forget` | `GET`, `POST` |
+| Export confirmation | `/{name}/export` | `GET` |
+| Export download | `/{name}/export` | `POST` |
+| Import ([Import pages](#import-pages)) | `/-/import`, `/-/import/{upload_id}`, `/-/import/{upload_id}/unlock`, `/-/import/{upload_id}/cancel` | `GET`, `POST` |
 | Access control | `/{name}/access`, `/{name}/access/delete` | `POST` |
 | Reveal a secret variable | `/{name}/variables/{variable_id}/reveal` | `POST` |
 | Masked row of a secret variable | `/{name}/variables/{variable_id}` | `GET` |
@@ -75,7 +78,7 @@ All paths are under `/environments/{id}/stacks`.
 - Paths under `/-/` cannot collide with a stack, because a name cannot start with `-`.
 - A form larger than 256 KiB in total answers `413`. The build context upload is the exception ([Build contexts](#build-contexts)).
 - `/-/adopt/{project}/read` and `/-/adopt/{project}/as-is` answer `404` to standard users, before any read. `/-/adopt/{project}/as-is` takes the hidden field `read_token`. `/-/adopt/{project}?read={token}` fills the paste form from a held [result](#the-result-page); `{token}` is 22 characters from `A-Za-z0-9_-`, and any other form answers `422`.
-- Every `POST` redirects (`303`) on success: to the progress page for create, redeploy, restart, start, stop, remove and adopt with deploy; to the stack for save, adopt and adopt as is; to the Files tab for adding, editing and removing a file; to the list for forget. A refusal renders a page at the real status code.
+- Every `POST` except the export download redirects (`303`) on success. The export download answers `200` with the archive ([Export](#export)). The redirects go: to the progress page for create, redeploy, restart, start, stop, remove and adopt with deploy; to the stack for save, adopt and adopt as is; to the Files tab for adding, editing and removing a file; to the list for forget. A refusal renders a page at the real status code.
 - `/-/validate`, `/-/adopt/{project}/validate` and `/{name}/validate` return a fragment for htmx requests and the whole form otherwise.
 
 | Tab | `tab` | Content |
@@ -95,6 +98,7 @@ All paths are under `/environments/{id}/stacks`.
 | `Stop` | Write access, and the status is not `unknown` and not `Stopped` |
 | `Restart` | Write access, the status is `Running` or `Partly running`, and the stack is not [dockmin's own](#dockmins-own-stack) |
 | `Forget` | Administrators |
+| `Export` | Administrators, and the stack is not [dockmin's own](#dockmins-own-stack) by name |
 
 - The status badge, `Changed since the last deploy` and the origin (`Created here` or `Adopted`) sit beside the buttons.
 - Administrators see an activity panel on three tabs ([Activity panel](#activity-panel)).
@@ -1478,6 +1482,7 @@ A Compose project that contains the container dockmin runs in ([Containers](Usag
 |---|---|
 | Deploy, redeploy, stop, restart, remove | Refused for every role: `The stack {name} contains the container dockmin runs in. It cannot be stopped, removed or redeployed from dockmin; restart dockmin from Administration > Instance.` Recorded as a failure with reason `self_protected`. An operation that runs as a job ends `failed` on its progress page with that text, reason `self_protected` |
 | Redeploy, restart and remove confirmations | Refused before they name anything (`409`, titled `Protected`) |
+| Export | Refused for every role, on the confirmation and on the download: `The stack {name} contains the container dockmin runs in. It cannot be exported from dockmin.` Recorded as a failure with reason `self_protected`. The `Export` button is not shown when the stack's name is dockmin's own |
 | Start | Allowed |
 | Save, adding, editing or removing a file, forget | Allowed. None changes the host |
 | Remove with volumes, a volume the container has mounted | Kept. On the volumes confirmation an administrator reads `The container dockmin runs in has it mounted.`; a standard user reads `A container outside this stack uses it.` |
@@ -1558,6 +1563,593 @@ Forget deletes dockmin's record of a stack and leaves the host unchanged. Admini
 | Result | The list with `Stack forgotten. Its containers are still on the host.` |
 | Use | For a host that is gone or cannot be reached |
 | Recorded | `stack_forgotten` ([Recorded actions](#recorded-actions)) |
+
+## Export
+
+Export downloads a managed Compose stack as one gzip archive. Administrators only. The archive holds the stack file, the variables, the companion files, the build contexts and the data of the volumes chosen. Secret values are sealed under a passphrase or left out. Everything else in the archive is plain text.
+
+1. Open `Export` on the stack page.
+2. Read the confirmation.
+3. Choose to seal the secret values or leave them out, enter the passphrase twice when sealing, and tick the volumes whose data goes into the archive.
+4. Choose `Download archive`. The browser saves `stack-{name}-{YYYYMMDDTHHMMSSZ}.tar.gz`.
+
+| Item | Value |
+|---|---|
+| Who | Administrators. A standard user receives `404` on both routes and nothing is recorded |
+| Stack | A managed Compose stack. A project that is not managed answers `404`; [adopt](#adopt) it first. dockmin's own stack is refused |
+| Read | The stored file, variables, files and build contexts. The host's containers, images and volumes are listed |
+| Compose CLI | Not run |
+| Secret values | Sealed under a passphrase, or left out ([Export secret values](#export-secret-values)) |
+| Volumes | Chosen one by one on the confirmation. Driver `local` only ([Export volumes](#export-volumes)) |
+| Host paths | Bind sources in the file are listed and written as they are. Their contents are not read |
+| Running containers | Nothing is stopped or started. The confirmation names the running containers and states that volume data can be inconsistent |
+| Writes | Nothing on the host except one helper container for each chosen volume, created and removed. Nothing on dockmin's disk: the archive is produced while it is sent |
+| Output | `application/gzip`, `Content-Disposition: attachment`, `Cache-Control: no-store`, `X-Content-Type-Options: nosniff` |
+| Lock | The stack and each chosen volume, from the confirmed download until it ends ([Locks and busy](#locks-and-busy)) |
+| Concurrency | One export at a time on an environment, two in all, shared with volume and container exports ([Export limits](#export-limits)) |
+| Swarm stacks | [Export (Swarm stacks)](Usage-Swarm#export-swarm-stacks) |
+| Import | [Import (Compose)](#import-compose) |
+| Recorded | `stack_export_started` and `stack_exported` ([Recorded actions](#recorded-actions)) |
+
+### Export confirmation
+
+`GET /environments/{id}/stacks/{name}/export`. Nothing is created, locked or recorded.
+
+| Element | Text |
+|---|---|
+| Heading | `Export compose stack {name} on {environment}?` |
+| Subtitle | `Review the archive below. Nothing is read until you confirm.` |
+| `What the archive holds` | `manifest.json: the stack's name and kind, this version of dockmin, the file's digest, and every name listed below.` `stack/compose.yaml: the stack file, {N} bytes.` |
+| `Variables` | A table of `Name` and `In the archive`: `The value, as it is` for a plain variable, `Secret: the value is sealed or left out, as you choose below` for a secret one. `The stack has no variables.` when there are none |
+| `Files` | A table of `Name`, `Size` and `In the archive`: the member path for a plain file, `Secret: the content is sealed or left out, as you choose below` for a secret one. `The stack has no companion files.` when there are none |
+| `Build contexts` | A table of `Name`, `Size` and `In the archive`, the member `stack/contexts/{index}`. `The stack has no build contexts.` when there are none |
+| `Images` | A table of `Reference`, `Used by` and `Digest on this host` (`none` when the host holds no image for the reference). `The archive records each reference and digest. Images are not included, and nothing is pulled.` `The stack file names no image.` when it names none |
+| `Host paths` | `The stack file binds these host paths. They are exported as written, and each has to exist on the host the stack is imported into.` The paths follow, at most 200 and a count of the rest. `The stack file binds no host path.` when there is none |
+| `Left out` | [What is left out](#export-what-is-left-out) |
+| Alert `Plain values are written as they are` | `Plain variable values, plain files and the stack file go into the archive in clear text, and so does the data of each volume you choose. Anyone who holds the file can read them.` |
+| Alert `The stack is running` | `{N} running containers belong to this stack. If they write to a volume while the archive is read, the volume data can be inconsistent. A database's files are the usual case. Nothing is stopped.` One container: `1 running container belongs to this stack. If it writes ...`. The containers are named, up to 25, and the rest counted |
+| Line when none runs | `No running container of this stack is visible.` |
+| Fieldset `The {N} secret values` | Shown when the stack has a secret variable or file. Radio `Seal them under a passphrase` (selected) with `The archive holds each value encrypted. The passphrase is not stored anywhere; without it those values cannot be recovered, and the rest of the archive still imports.` Radio `Leave them out` with `The archive lists each secret by name only. The values are entered again when the archive is imported.` Fields `Passphrase` (help `Needed only when sealing. 12 to 1024 characters.`) and `Confirm the passphrase`, both `autocomplete="new-password"` |
+| Line when no secret | `The stack has no secret variables or files.` |
+| `Volumes` | [Export volumes](#export-volumes) |
+| Buttons | `Download archive` (a form that posts the CSRF token, the review digest, the secret choice, the passphrase and the chosen volumes), `Cancel` |
+
+- A running container is one in state `running`, `paused` or `restarting`.
+- A host path is the source of a bind in a service's `volumes`, in short or long syntax, that starts with `/`, `./`, `../` or `~`, or is `.`, `..` or `~`.
+- An image's digest is the `sha256:` digest of the local image whose tag matches the reference, or the digest the reference pins. A reference that contains `$` has no tag and no digest.
+- The download is a plain form `POST`. It works without script.
+- The passphrase is never put back into a page.
+
+### Export archive
+
+A tar archive compressed with gzip, written as a [volume export](Usage-Volumes#archive) is. Members in this order:
+
+| Member | Content |
+|---|---|
+| `manifest.json` | JSON, keys sorted, indented two spaces ([Export manifest](#export-manifest)) |
+| `stack/compose.yaml` | The stack file as stored |
+| `stack/files/{name}` | Each plain companion file, by name. A secret file has no member |
+| `stack/contexts/{index}` | Each build context archive exactly as uploaded, `{index}` counting from 0 in the order of `stack.contexts` in the manifest |
+| `volumes/{index}/manifest.json` | The manifest of the volume, as in [Manifest](Usage-Volumes#manifest) |
+| `volumes/{index}/data/...` | The volume's files, as in [Archive](Usage-Volumes#archive) |
+| `volumes/{index}/skipped.json` | Entries left out of the volume, as in [skipped.json](Usage-Volumes#skippedjson) |
+
+- `{index}` of a volume counts from 0, in the order of the volumes' names. A stack with no volume chosen has no `volumes/` member.
+- Every member of `stack/` is declared in the manifest with its byte size and SHA-256.
+- A volume's data is streamed from the host as the archive is written and is never held. The manifest, the stack file, the files and the build contexts are held in memory while the archive is written.
+- A failed export ends the response without the gzip trailer, so the file does not decompress cleanly.
+
+#### Export manifest
+
+| Field | Type | Value |
+|---|---|---|
+| `format_version` | integer | `1` |
+| `kind` | string | `compose_stack` |
+| `archive_id` | string | 32 lowercase hexadecimal characters, new for each export |
+| `exported_at` | string | UTC time of the export, ISO 8601 |
+| `instance_version` | string | The dockmin version that wrote the archive |
+| `name` | string | The stack's name |
+| `description` | string | `Compose stack {name}` |
+| `secrets` | string | `none`, `sealed` or `omitted` ([Export secret values](#export-secret-values)) |
+| `sealed` | object | Present when `secrets` is `sealed`: `cipher`, `kdf`, `records` and `mac`, an HMAC-SHA-256 over the whole manifest except `sealed.mac` ([Export sealing](Reference-Security#export-sealing)) |
+| `stack` | object | `stack_kind` (`compose`), `compose_file`, `variables`, `files`, `contexts` |
+| `images` | array | One entry for each image the file names |
+| `volumes` | array | One entry for each chosen volume: `prefix` (`volumes/{index}`) and `manifest`, the volume's manifest |
+| `not_exported` | array of strings | The fixed list in [What is left out](#export-what-is-left-out) |
+| `not_exported_fields` | array | Empty for a stack |
+
+| Entry | Fields |
+|---|---|
+| `stack.compose_file` | `member` (`stack/compose.yaml`), `size`, `sha256` |
+| `stack.variables` | Sorted by name. `name`, `secret`, and for a plain variable `value`. A secret variable has no `value` |
+| `stack.files` | Sorted by name. `name`, `secret`, `size`, and for a plain file `member` and `sha256`. A secret file has neither |
+| `stack.contexts` | `name`, `member`, `compressed`, `member_count`, `extracted_size`, `size`, `sha256` |
+| `images` | `reference` as written in the file, `tag`, `digest` (the `sha256:` digest present on the host at export, or none), `used_by` (service names) |
+
+- A field not listed is refused by a reader.
+- A plain variable's value is in the manifest in clear text.
+
+#### Export secret values
+
+| Choice | `secrets` | The archive holds |
+|---|---|---|
+| `Seal them under a passphrase` | `sealed` | Each secret variable and each secret file encrypted, as `sealed.records`, named `variable:{NAME}` and `file:{name}`. The names are in `stack.variables` and `stack.files` |
+| `Leave them out` | `omitted` | The name of each secret variable, and the name and stored size of each secret file. No value and no `sealed` section. The archive has no MAC |
+| The stack has no secret variable or file | `none` | No secret entry. The form shows no choice |
+
+| Item | Value |
+|---|---|
+| Passphrase | 12 to 1024 characters after Unicode NFKC normalisation, entered twice. A shorter, longer or mismatched passphrase is refused ([Export refusals](#export-refusals)) |
+| Storage | The passphrase is not stored, logged or recorded, and no page shows it again |
+| Lost passphrase | The sealed values cannot be recovered. The rest of the archive is readable and importable without it |
+| Another passphrase | Opens nothing. A sealed value that was altered, or moved to another name or archive, is refused |
+| When values are opened | Only when sealing. Secret values are decrypted in a worker thread, sealed in the same call and never logged or recorded. Leaving them out never decrypts them |
+| Unreadable secret | A stored secret that cannot be decrypted with this server's key refuses the export (`secrets_unreadable`) |
+
+The algorithm and its parameters: [Export sealing](Reference-Security#export-sealing).
+
+#### Export volumes
+
+| Item | Value |
+|---|---|
+| Offered | Volumes that carry the project's Compose label, and named volumes that a container of the project mounts in any state. At most 64; more are counted and cannot be chosen |
+| Chosen | Ticked on the confirmation. A volume that is not chosen is not read and is not named in the archive |
+| Not selectable | Listed under `Volumes that cannot be exported` with the reason. A driver other than `local`: `Only volumes of the local driver can be exported. A plugin driver can run code on the host when its volume is mounted.` A volume that the container dockmin runs in has mounted, by name or by a `device` path: `The container dockmin runs in has this volume mounted.` A volume whose description is too large to read: `Docker's description of the volume is too large to read.` |
+| Size | Not known until a volume is read. The archive is as large as the chosen volumes |
+| Text | `Choose the volumes whose data goes into the archive. A volume that is not chosen is not read and is not named in the archive. The size of each is not known until it is read, and the archive is as large as the chosen volumes.` |
+| No volume | `No volume of this stack is visible on the host.` |
+| Helper | One container for each chosen volume, as in [The helper container](Usage-Volumes#the-helper-container). It is created when that volume's turn comes and removed when that volume has been read, however that ends |
+| Helper text | `For each chosen volume dockmin creates a container named dockmin-read- followed by twelve characters from the image {first 12 digits of the image id}, which is already on the host. The container is never started. It mounts the volume read-only, has no network and no capabilities, and appears in the container list until that volume has been read. It is removed when the export ends, however it ends.` |
+| No image on the host | The alert `The host has no image to use`: `The helper container is created from an image that is already on the host, and nothing is pulled. Pull or load an image on the host, then review the export again to include volumes.` No volume can be ticked |
+| Consistency | Volume data is read as it is on the host at that moment. A running container that writes during the read can leave the data inconsistent |
+| Credentials in driver options | Removed from each volume's manifest and listed by key ([Credentials in driver options](Usage-Volumes#credentials-in-driver-options)) |
+
+#### Export what is left out
+
+| Left out | Note |
+|---|---|
+| Resource controls and team grants | Not exported |
+| Automation rules and webhooks | Not exported |
+| Image bindings and credential sets | Not exported. The archive records image references and digests only |
+| Activity rows | Not exported |
+| Dismissals | Not exported |
+| Images | Not included. Nothing is pulled |
+| Container state | Containers are not exported |
+| Data of volumes that are not chosen | Not read |
+| The stack's origin and project directory | Not recorded |
+| Volume labels `com.docker.compose.*`, `com.docker.stack.namespace`, `dockmin.*` | Not recorded ([Manifest](Usage-Volumes#manifest)) |
+
+The confirmation lists the five entries of `not_exported` and the line `Images, container state and the data of every volume you do not choose below`.
+
+### Export refusals
+
+A refusal before the download starts renders a page at the real status code, with a `Review again` link for `409` and `503`. Nothing is read from a volume and no helper container exists, except where the table says otherwise.
+
+| Condition | Status | Page | Message | Reason |
+|---|---|---|---|---|
+| Not an administrator, a name that is not a stack name, a stack that does not exist, is not managed or is a Swarm stack | 404 | | Not found | No row |
+| The stack is dockmin's own: `protects_stack` names it, or a container of the project is the one dockmin runs in | 409 | `Protected` | `The stack {name} contains the container dockmin runs in. It cannot be exported from dockmin.` | `self_protected` |
+| dockmin's own mounts on the host are not known | 409 | `Protected` | `dockmin cannot establish which volumes its own container mounts on this host, so no volume here can be exported until it can.` | `self_protected` |
+| The secret choice is not `sealed` or `omitted` | 400 | `Check the request` | `Choose to seal the secrets or to leave them out.` | No row |
+| The two passphrases differ | 400 | `Check the request` | `The two passphrases do not match.` | No row |
+| The passphrase is shorter than 12 or longer than 1024 characters | 400 | `Check the request` | `The passphrase must be 12 to 1024 characters.` | No row from the page; `invalid_passphrase` when the service refuses it |
+| A chosen volume is not one the stack offers | 400 | `Check the request` | `A chosen volume is no longer one of this stack's volumes.` | `volume_not_offered` |
+| 65 volumes are chosen. The form takes at most 65 `volume` values; more answer `422` | 400 | `Check the request` | `Choose at most 64 volumes.` | `too_many_volumes` |
+| An export already runs on the environment, or two run in the instance | 429, `Retry-After: 5` | `The export was not started` | `An export is already running on this environment, or too many are running on this instance. Try again when one has finished.` | `export_busy` |
+| Another action holds the stack or a chosen volume | 409 | `This stack is busy` | `{Who} started a {action} on it {N} seconds ago and it has not finished. Wait for it to complete, then try again.` | `object_busy` |
+| The stack's file, variables, files or build contexts differ from the confirmation | 409 | `The stack changed` | `The stack changed after you reviewed it. Review it again.` | `changed_since_review` |
+| A chosen volume was removed after the review | 409 | `The stack cannot be exported` | `The volume {name} no longer exists.` | `volume_gone` |
+| A chosen volume's driver is not `local` | 409 | `The stack cannot be exported` | `Only volumes of the local driver can be exported. A plugin driver can run code on the host when its volume is mounted.` | `plugin_driver` |
+| A chosen volume is mounted in the container dockmin runs in | 409 | `Protected` | `The volume {name} is mounted in the container dockmin runs in. It cannot be exported from dockmin.` | `self_protected` |
+| Volumes are chosen and the host has no image | 409 | `The stack cannot be exported` | `The host has no image to create the helper container from. Pull or load an image on the host, then try again.` | `helper_image_missing` |
+| Sealing is chosen and a stored secret cannot be decrypted | 409 | `The stack cannot be exported` | `A stored secret cannot be read with this server's key.` | `secrets_unreadable` |
+| The host is unreachable, answers unexpectedly, or reports more data than dockmin reads | 503 | The host message | [Host failures](Usage-Containers#host-failures) | The host failure reason, or `too_large` |
+
+- The action in the busy message is `export`. `{Who}` is `You`, `Another user` or, for administrators, the holder's name.
+- The confirmation applies the checks for dockmin's own stack and mounts, and for the host. It does not check the review digest, the lock or the limits.
+- A request refused by the page's own checks, before it reaches the service, writes no row.
+- An export that fails after the download started ends the response without the gzip trailer. `stack_exported` records `completed` `false` and the reason ([Recorded actions](#recorded-actions)).
+
+### Export limits
+
+| Limit | Value |
+|---|---|
+| Archive size | None |
+| Total time | None. The download lasts as long as data flows |
+| Stall | A volume read fails when the host sends no byte for 60 seconds |
+| Concurrent exports | 1 for each environment, 2 in the instance, counted in the process. Volume, stack and container exports draw from the same limits |
+| Volumes | At most 64 chosen |
+| Stack file | At most 128 KiB |
+| Companion files | At most 20, each at most 64 KiB |
+| Build contexts | At most 32, each at most 16 MiB, at most 64 MiB in all |
+| Memory | Volume data is never held: at most four 64 KiB output chunks are queued. The manifest, the stack file, the files and the build contexts are held while the archive is written |
+
+### Export format version
+
+| Item | Value |
+|---|---|
+| Written | `format_version` `1`, in the manifest and in the manifest of each volume |
+| Reading | A later release reads every earlier `format_version` |
+| Newer archive | An archive whose `format_version`, or the `format_version` of a volume in it, is above the version the release knows is refused, with the version named |
+| Newer archive text | `The archive's format version is {N}; this build reads up to {M}.` A volume's version: `A volume's format version in the archive is {N}; this build reads up to {M}.` |
+| Invalid manifest | A manifest nested deeper than the JSON reader allows, and a manifest whose `volumes` is not a list, are refused as `The archive's manifest.json is not a valid export manifest.` |
+
+## Import (Compose)
+
+Import creates one managed Compose stack from a [stack export archive](#export-archive), creates and fills its volumes, and starts its first deployment. Administrators only.
+
+1. Open `Import stack` on the stack list.
+2. Choose the archive and `Upload and check`. The archive is read in full. Nothing is created.
+3. Open the sealed values with the passphrase, or enter each secret value, when the archive holds secrets.
+4. Read the review. Change the name if a name is in use, decide each host path, and choose a credential set for each image, then choose `Check the choices`.
+5. Choose `Import stack`. The stack, its volumes and their data are created, and the progress page of the first deployment opens.
+
+| Item | Value |
+|---|---|
+| Who | Administrators. A standard user receives `404` on every import route, before a request body is read, and nothing is recorded |
+| Pages | [Import pages](#import-pages) |
+| Accepts | An archive whose manifest `kind` is `compose_stack`. A Swarm stack archive and a container archive are refused at upload, naming where each belongs. A stack imports only as the kind it was exported as |
+| Upload | At most 7 GiB as uploaded, within 3,600 seconds, with 15 seconds allowed between body messages ([Import limits](#import-limits)) |
+| Disk | The upload is kept in a private directory under the data directory until the import ends, expires or is discarded. One upload is held for each user and kind ([Import limits](#import-limits)) |
+| Validation | Every member of the archive is checked before anything is created ([Import archive checks](#import-archive-checks)) |
+| Secret values | Opened with the passphrase on the review page, or entered one by one ([Import secret values](#import-secret-values)) |
+| Name | Defaults to the archived stack's name. A new name renames the project and every name derived from it ([Import review](#import-review)) |
+| Collisions | Every name the import would create is checked on the host. Nothing is overwritten. A collision removes `Import stack` until it is resolved by a new name |
+| Host paths | Every bind source and every volume `device` of the resolved stack is listed. Each is kept or replaced with a new named volume ([Import host paths](#import-host-paths)) |
+| Images | Nothing is pulled by the import. Each image is pulled by the deployment through the credential set chosen on the review ([Import images and credentials](#import-images-and-credentials)) |
+| Volumes | Created and filled before the stack is stored, then accepted by the first deployment. A volume bound to a host path or share needs its own confirmation and must be empty ([Import volumes](#import-volumes)) |
+| Stack record | Stored with the archived file, variables, companion files and build contexts, by the checks of a [create](#create) |
+| Deploy | Starts as a job when the import completes ([Import deploy](#import-deploy)) |
+| Owner | The importing administrator ([Ownership](#ownership)). No team or other grant is carried |
+| Not carried | The items in [What is left out](#export-what-is-left-out) |
+| Lock | The stack name, and each volume that is written, while the import runs ([Locks and busy](#locks-and-busy)) |
+| Swarm stacks | [Import (Swarm stacks)](Usage-Swarm#import-swarm-stacks) |
+| Recorded | `stack_imported`, then `stack_deployed` ([Recorded actions](#recorded-actions)) |
+
+### Import pages
+
+All paths are under `/environments/{id}/stacks`.
+
+| Page | Path | Method |
+|---|---|---|
+| Upload form | `/-/import` | `GET` |
+| Upload | `/-/import` | `POST` |
+| Review | `/-/import/{upload_id}` | `GET` |
+| Check the choices, import | `/-/import/{upload_id}` | `POST` |
+| Open the sealed values | `/-/import/{upload_id}/unlock` | `POST` |
+| Discard the upload | `/-/import/{upload_id}/cancel` | `POST` |
+
+- `{upload_id}` is 32 lowercase hexadecimal characters. Any other form of at most 64 characters answers `404`; a longer one answers `422`.
+- `Import stack` sits beside `Create stack` on the stack list, for administrators.
+- Every page works without script. Every page is sent with `Cache-Control: no-store`.
+- The review form posts `action=check` or `action=import`. A post with any other `action` is a check.
+- A review form reads at most 400 fields. A field name is cut to 512 characters and a secret value to 70,000.
+
+#### Import upload
+
+`GET /environments/{id}/stacks/-/import`.
+
+| Element | Text |
+|---|---|
+| Heading | `Import stack`, with the environment name and badge |
+| Panel `Upload an archive` | `The archive must hold a Compose stack written by a stack export. It is checked in full before anything is created, and you review every object it will create, choose the credentials for each image and decide what happens to host paths before the stack is created.` |
+| Field `Archive` | Required file input, `.gz`, `.tgz` or `application/gzip`. Help: `A .tar.gz file written by a stack export, up to 7 GiB as uploaded. Every member passes the same rules as a volume import: devices, FIFOs, sockets, absolute names, names containing .. and entries below a symbolic link are refused.` |
+| Buttons | `Upload and check`, `Cancel` |
+
+The upload is a multipart `POST` with the fields in this order: `csrf_token`, then `archive`. The token is verified before any byte of the file is read.
+
+| Result | Status | Shown |
+|---|---|---|
+| Archive accepted | `303` | The review |
+| Archive refused, wrong kind, upload refused for size or space | `422` | The upload page, with the message beside `Archive` ([Import archive checks](#import-archive-checks)) |
+| Token missing or wrong, or Origin not accepted | `403` | |
+| The body is not a multipart form of the token followed by one file | `400` | |
+| No body data for 15 seconds, or the body takes over 3,600 seconds | `408`, `Connection: close` | |
+| The body exceeds 7 GiB plus 64 KiB | `413` | |
+
+### Import archive checks
+
+The whole archive is read once, in a worker thread, before the review is shown. Two archives are validated at once across the process, shared with volume import and build context validation.
+
+| Check | Rule |
+|---|---|
+| Compression | gzip only |
+| First member | `manifest.json`, at most 16 MiB, a valid [manifest](#export-manifest) |
+| Kind | `compose_stack` on this route |
+| Version | [Import format versions](#import-format-versions) |
+| Documents | Every document the manifest declares (`stack/compose.yaml`, each plain `stack/files/{name}`, each `stack/contexts/{index}`) is present once, with its declared size and SHA-256. A member the manifest does not declare is refused |
+| Text | The stack file and every plain companion file are UTF-8 text |
+| Volumes | Each `volumes/{index}/` comes in the manifest's order. It holds `manifest.json`, equal to the same volume's section of the top-level manifest, then its entries, then `skipped.json` when present |
+| Volume entries | The rules of [Accepted and refused entries](Usage-Volumes#accepted-and-refused-entries): types, names, symbolic links, hard links, owner ids, repeated names. Each volume's entries sit below its own prefix |
+| Empty volume | A volume with no entries is accepted |
+| Shared limits | 2,000,000 entries and 64 GiB of file data across every volume together |
+| Stack file | The checks of a [create](#checks) run when the review is made, not at upload |
+| Build contexts | Verified against their digests at upload, and read from the held file again at import |
+
+| Condition | Message beside `Archive` |
+|---|---|
+| Not gzip | `The file is not a gzip archive.` |
+| Truncated or corrupt stream, or an unreadable tar | `The file is not a readable export archive.` |
+| More decompressed bytes than the ceiling | `The archive extracts to more than the limit.` |
+| The first member is not `manifest.json` | `The archive does not start with manifest.json.` |
+| `manifest.json` over 16 MiB | `The archive's manifest.json is too large.` |
+| The manifest is not valid | `The archive's manifest.json is not a valid export manifest.` |
+| A newer `format_version` | `The archive's format version is {N}; this build reads up to 1.` |
+| A member the manifest does not declare, a missing or repeated document, a wrong size or digest, or volumes out of order | `The archive's members do not match its manifest.` With ` Entry: {name}.` when one entry is at fault |
+| A declared document that is not a regular file or is over its limit | `The archive holds a document that is not usable.` |
+| A stack file or companion file that is not UTF-8 | `A document of the archive is not UTF-8 text.` |
+| The manifest holds no stack | `The archive does not hold a stack.` |
+| A volume manifest that is not valid, differs from the top-level one or is missing | `A volume manifest of the archive is not valid.`, `A volume manifest of the archive differs from the archive's manifest.`, `A volume of the archive has no manifest.` |
+| An entry of a volume breaks a rule | `Volume {index}: ` and the message of [Refusals of the archive](Usage-Volumes#refusals-of-the-archive) |
+| A Swarm stack archive | `The archive holds a Swarm stack. Import it from the Swarm stacks list.` |
+| A container archive | `The archive holds a container. Import it from the Containers list.` |
+| More than 7 GiB uploaded | `The archive is larger than the upload limit.` |
+| Less than 256 MiB free on the data volume after the upload's size | `There is not enough free space on the data volume for this upload.` |
+
+- The entry named is shown with unprintable characters replaced by `?`, cut to 80 characters.
+- A refused upload is removed from disk at once.
+
+### Import review
+
+`GET /environments/{id}/stacks/-/import/{upload_id}`. Nothing is created or recorded. The page reads the held upload and the host, never the request body.
+
+| Section | Content |
+|---|---|
+| Heading | `Review the import`. Subtitle: `Nothing has been created yet. Check everything the archive will create, then confirm.` Button `Back to stacks` |
+| `The archive` | Environment; Kind (`Compose stack`); Format version (`{N}, written by dockmin {version}`); Exported (time); Source stack (the name in the manifest); Size as uploaded; Volume data in the archive (`{size} in {N} volumes`); Integrity (`Protected by a MAC that opening the sealed values verifies`, or `None`); SHA-256 of the uploaded file |
+| Alert `This archive has no integrity protection` | Shown when the archive has no MAC (`secrets` `omitted` or `none`): `Nothing in it can be verified as unmodified: not the stack file below, not the volume data, not the variables. Read the stack file before importing.` |
+| `The stack file` | The stack file as it will be stored. Always shown |
+| `Sealed values` | Shown when the archive's `secrets` is `sealed`. [Import secret values](#import-secret-values) |
+| `The stack this creates` | Field `Name`, the collisions, and the warnings of the checks |
+| `Objects it creates` | A table of `Kind`, `Name` and `Note`: each container, network and volume |
+| `Volumes and their data` | [Import volumes](#import-volumes) |
+| `Host paths` | Shown when the file binds a host path. [Import host paths](#import-host-paths) |
+| `Secret values` | Shown when the archive holds a secret variable or file. [Import secret values](#import-secret-values) |
+| `Variables, files and build contexts` | The count and names of each. A secret variable is marked `(secret)`; a file shows its size in bytes and `secret` when it is |
+| `Images` | [Import images and credentials](#import-images-and-credentials) |
+| `What happens` | Three statements ([What the import does](#what-the-import-does)) |
+| Buttons | `Import stack` (absent while a name collides, while the file is not checked, or when volume data is to be written and the host has no image), `Check the choices`, `Back to stacks`, and a separate form `Discard the upload` |
+
+| Element | Text |
+|---|---|
+| `Name` help | `Every project-derived name is built from this one: its containers, networks and volumes. Change it and choose Check to see the names it gives. The stack is created under this name only.` |
+| Name that breaks the grammar | The message of [Stack names](#stack-names) beside `Name`. The typed text is kept and the review is made for the archived name |
+| Alert `Names already in use` | `Nothing existing is overwritten. Change the name above and choose Check, or discard the upload.` A table of `Kind`, `Name` and `Why it cannot be used` |
+| Objects before the name is free | `The objects are listed once the names above are free.` and, under the alert, `Further collisions are checked once the stack name is free.` The volume plan reads `The volume plan is shown once the stack name is free.` and the host paths `The host paths are listed once the stack name above is free.` |
+| The archive's volume data while the name is taken | The `The archive` panel shows the volume data held in the archive (`Volume data in the archive`) |
+| No object | `The stack file declares no object that is created on the host.` |
+| Objects note | `The stack record, with its stored file, variables, companion files and build contexts, is created first. Containers and networks are created when the stack is deployed, which starts as soon as the import completes.` |
+| Stored file note | `The stored stack file is the archive's own` and, when a host path is replaced, `, with the host paths you replace rewritten to named volumes` |
+
+##### What the import does
+
+| Statement |
+|---|
+| `The stack and the volumes it creates become yours; no team or other access is carried from the archive.` |
+| `Resource controls, automation rules, webhooks and image bindings are not in the archive. Each image is bound to the credential set you choose when it is pulled.` |
+| `The stack is deployed as soon as the import completes. If it is refused or fails, the stack stays and can be deployed from its page.` |
+
+#### Import rename
+
+| Item | Value |
+|---|---|
+| Field | `Name`, with the grammar of [Stack names](#stack-names) |
+| Effect | The project name is the stack name. Containers, networks and volumes that Compose names from the project take the new name. A name the file writes out (`container_name`, a `name:` on a network or volume) is not changed |
+| Check | `Check the choices` posts the name and shows the names it gives and the collisions. A rename changes the plan, so `Import stack` after it without a check answers `The plan changed since you reviewed it; nothing was changed.` (`409`, reason `changed_since_review`) |
+| Volume data | An archived volume named `{archived stack}_{key}` fills the declared volume `{new name}_{key}` |
+| Nothing overwritten | An object that holds a name stays as it is. The collision stays listed until the name changes |
+
+#### Import collisions
+
+Each name the import would create is compared with the host.
+
+| Kind | Meaning | Text |
+|---|---|---|
+| `stack` | A stack of either kind, a Compose project, or a Swarm namespace has the name in any case, or leftovers of a dismissed project remain | `A stack, Compose project or Swarm namespace with this name already exists.` |
+| `volume` | A volume with the name exists and is not this stack's | `A volume with this name already exists and does not belong to this stack.` |
+| `network` | A network with the name exists and is not this stack's | `A network with this name already exists and does not belong to this stack.` |
+| `container` | A container with the name exists, in any state, or a running container holds the explicit `container_name` | `A container with this name already exists.` or the text of [Container name and port collisions](#container-name-and-port-collisions) |
+| `port` | A running container publishes a port the file publishes | The text of [Container name and port collisions](#container-name-and-port-collisions) |
+
+- A stack name collision is found first. It hides the other collisions and the object list until the name is free.
+- A volume or network collision is listed on its own and leaves the object list to the next check.
+- The existing-object rules are those of [Objects that already exist](#objects-that-already-exist).
+- A dismissed project whose leftovers remain is a stack name collision. A dismissed project with no leftovers is cleared by the import ([Dismissed entries](#dismissed-entries)).
+
+### Import secret values
+
+| Item | Value |
+|---|---|
+| Archive with `secrets` `none` | No `Sealed values` panel and no `Secret values` section |
+| Archive with `secrets` `sealed` | The `Sealed values` panel offers `Passphrase` and `Open the sealed values`. A value can instead be entered in `Secret values` |
+| Archive with `secrets` `omitted` | No `Sealed values` panel. `Secret values` asks for each value |
+| Panel text, not opened | `The archive's secret values are sealed under a passphrase. Enter it to open them, or enter each value by hand in the form below. The passphrase is used once and is not stored or shown again. {N} attempts left in this session.` One attempt reads `1 attempt left in this session.` |
+| Panel text, opened | `The sealed values were opened with the passphrase. They are held until you confirm, discard the upload or it expires, and are never shown.` |
+| Field | `Passphrase`, a password field with `autocomplete="off"`. Never put back into a page |
+| Open | `POST /environments/{id}/stacks/-/import/{upload_id}/unlock`. The passphrase is applied in a worker thread and used once. The opened values are held in memory with the upload |
+| Success | `303` to the review with the notice `The sealed values were opened.` |
+| Wrong passphrase, a sealed value that was altered, or a modified archive | `422`, the review with `The passphrase did not open the archive. {N} attempts left in this session.` at `Passphrase`. The sealed values stay unopened. The manifest's MAC is verified first, so a modified archive reads as a wrong passphrase |
+| Attempt limit | 5 attempts for each sign-in session, counted for the life of the process, whatever the upload, and shared with container import: an attempt against either kind comes from the same five. An attempt is taken before the key derivation starts. A success returns it. A failure, and a request that is cancelled, keep it. One key derivation runs at a time in the instance. Further attempts answer `429` with `Too many wrong passphrases in this session. Sign in again to try more, or enter the secret values by hand.` Signing in again starts a new session |
+| Empty passphrase | `422`, `Enter the passphrase.` Not counted |
+| Archive with no sealed values | `422`, `This archive holds no sealed values.` |
+| Entry | `Secret values` lists each secret variable and file by name with a password field `Value of {kind} {name}`, `autocomplete="off"`, for each value that is not opened. Help: `Not opened. Open the archive above, or enter the value.` for a sealed archive, `The archive carries only the name. Enter the value.` for one that left them out. Opened values show `Opened from the archive` |
+| Entered values | Posted with `Check the choices` and `Import stack`, held for that request only, and never put back into a page. They are entered again after a check |
+| Precedence | An opened value is used in place of an entered one |
+| Required | `Import stack` is refused while a secret is neither opened nor entered |
+| Secret file | The value is UTF-8 text |
+| Storage | Values are stored encrypted by the create, as a [secret variable](#secret-variables) or [secret file](#secret-files) is |
+| Logged, recorded | No passphrase and no value is logged or recorded. A failed attempt logs `stack_import_unlock_failed` with the environment id |
+
+The algorithm: [Export sealing](Reference-Security#export-sealing).
+
+### Import host paths
+
+A host path is a path the resolved stack uses on the host: the source of every bind mount, in short or long syntax, and the `device` of every volume that declares a `device` option and is not external. The stack file is resolved first, so variables are interpolated and `extends` and `include` are applied. A `./{name}` that names a companion file of the stack is not listed.
+
+| Item | Value |
+|---|---|
+| Listed | `Host paths`: for each path, `Used by {services}`, with `volume {key}` for each volume that has the path as its `device`, and a choice |
+| Choices | `Keep the path` and `Replace it with a new named volume`, followed by the volume's name once chosen and checked. None is selected. Each is required |
+| Text | `The stack, once its variables and any extended files are resolved, uses these paths on the host as bind mounts or volume devices. Choose what happens to each. Keeping a path leaves the file as it is, and the deployment can create the directory on the host if it is missing. Replacing it rewrites the file: a bind mount uses a new, empty named volume, and a volume's driver options are dropped. No directory is created.` |
+| Keep | The stored file is the archived file. The import creates no directory. A deployment may create the directory of a short-syntax bind that is missing, as Compose does |
+| Replace, bind mount | The source becomes `hostpath-{N}`, the `bind` options of a long-syntax entry are dropped, and the volume `hostpath-{N}` is declared at the top level. `{N}` counts from 1 in the order of the paths that have a bind mount. The volume is created empty by the deployment |
+| Replace, volume device | The volume keeps its key. Its `driver_opts`, and a `driver` of `local`, are dropped, so it becomes a plain named volume |
+| Rewrite | The change is made on the YAML nodes that change. Comments, formatting and every other value are kept as written. A file that cannot be rewritten is refused as an invalid stack file: `The stack file cannot be rewritten to replace host paths; keep the paths a file it extends or includes binds.` A path whose bind is written only in an extended or included file cannot be replaced; `Keep the path` works |
+| No usable source | A bind mount of the resolved stack with no source is refused as an invalid stack file, naming the service and target: `The bind mount of service {service} at {target} has no source path that can be resolved.` |
+| Not decided | `Import stack` is refused with `Choose what to do with each host path the stack uses.` (`409`, reason `paths_undecided`) |
+| Contents | The directory's contents are not in the archive and are not read |
+
+### Import volumes
+
+| Item | Value |
+|---|---|
+| Table | `Volumes and their data`: `Volume`, `Filled from`, `Entries`, `Size`, `Declared options` (`key=value`, or `—`) |
+| `Filled from` | The archived volume's name; `A new empty volume replacing a host path`; or `Created empty when the stack is deployed` |
+| Matching | An archived volume fills a declared volume when its name is the declared name, or, when the declared name is `{stack}_{key}`, when its name is `{archived stack}_{key}` |
+| Not written | Declared volumes the archive holds no data for are created by the deployment. `Archived volumes that are not written:` lists an archived volume that no declaration claims (`The stack file declares no volume that this one fills.`) and one whose declaration names a driver other than `local` (`The stack file gives the volume a driver other than local, so its data is not written.`) |
+| External volumes | Not created and not filled |
+| Created with | Driver `local`, the file's own `driver_opts` and labels, and the labels `com.docker.compose.project` (the stack name) and `com.docker.compose.volume` (the volume's key in the file). Archived labels and driver options are not applied. Every volume also carries the label `dockmin.import`, with a value unique to the import. A volume Docker answers the create with that lacks this label is not the import's: it is refused as a name in use (`name_in_use`), not written to and left untouched |
+| Host path or share | A volume the import writes into whose options carry a `device`, or a `type` other than empty or `tmpfs`, gets its own alert `Volume {name} is backed by {path or type}` and a checkbox `Write the archive's data onto {path or type}`, each bound to the archive's digest, the volume's name, the type and the device. Without a ticked checkbox `Import stack` is refused (`409`, reason `mounts_unconfirmed`): `Confirm writing onto each host path or share a volume mounts: {paths}.` |
+| Empty target | A volume with a host path or share is read through the helper before any write. One that holds any file, or cannot be read as empty, fails the import (`mount_not_empty`): the volumes this import created are removed and nothing is written onto the existing files. Files already written to a host path or share by an earlier volume stay there |
+| dockmin's own paths | A `device` that is, holds or lies inside a source of a mount of dockmin's own container, or any `device` while dockmin's mounts on the host are unknown, is refused (`self_protected`), with `Import stack` absent. The comparison collapses repeated slashes and `.` components; a path with `..` or a control character is treated as protected; `/` is above every source |
+| Written | Before the stack record is stored. A helper container, created from an image already on the host and never started, mounts the volume read-write and receives the files ([Import helper](Usage-Volumes#import-helper)) |
+| Files | Written as archived: numeric owner ids and modes are kept, setuid and setgid bits are cleared, owner names are emptied. The volume's root owner and mode are not applied. Only `user.` extended attributes are applied |
+| Re-validation | Each volume is read from the held file again as it is sent, under the same rules |
+| Helper image | `dockmin creates a helper container from the image {first 12 digits of the image id}, which is already on the host, once for each volume. It is never started, has no network and no capabilities, and is removed when its volume has been written.` With no image on the host: the alert `The host has no image to use`, `The helper container is created from an image that is already on the host, and nothing is pulled. Pull or load an image on the host, then check the import again.` `Import stack` is absent |
+| Statements | `Each volume with data is created before the stack is deployed, labelled as the stack's own, and written as archived: numeric owner ids and modes are kept, except that setuid and setgid bits are cleared. A container that mounts the volume runs with whatever the files contain.` `The volume's own root owner and mode are not applied, and extended attributes other than user. ones are not written.` `If a volume cannot be written, every volume this import created is removed and nothing else changes.` |
+| Name check | Each volume to create is checked absent on the host under its volume lock, and the created volume must carry this import's label. One that exists refuses the import (`409`, reason `name_in_use`) |
+| Owner | No access control is written for a volume. After the first deployment the stack's volumes are member objects of the stack ([Ownership](#ownership)) |
+| No data | A stack with no volume to write creates nothing before the deployment and needs no helper image |
+
+How the deployment accepts the volumes:
+
+| Situation | Behaviour |
+|---|---|
+| First deployment after the import | The [pre-existing object check](#objects-that-already-exist) accepts a volume this import created only with the creation time the host reported then. A project volume the import did not create, such as one a failed first deployment made, is judged by the project label as for any deployment, so a failed first deployment can be retried. A volume of the stack with an access control of its own is refused as before |
+| A created volume recreated or replaced before the deployment | Its creation time differs. The deployment refuses it (`409`, reason `preexisting_objects`) |
+| Ends | When the stack's first deployment succeeds, when the stack is removed or forgotten, and when the import fails |
+| Failed deployment | The binding stays until a deployment succeeds |
+| After a restart of dockmin before the first deployment | The binding is held in memory and is gone. The existing rule applies: a project volume is accepted when its `com.docker.compose.project` label equals the stack name and it has no access control of its own |
+| After the first deployment | The existing rule applies to every later deployment |
+
+### Import images and credentials
+
+| Item | Value |
+|---|---|
+| Table | `Images`: `Reference`, `Used by`, `Archive digest` and `On this host`. `not recorded` when the archive holds no digest |
+| `On this host` | `The same digest`; `A different digest: {digest}. The stored file keeps the tag, so a pull resolves whatever the tag names.`; `Not on this host. A pull resolves the tag when it runs, and can return a different digest.`; `The archive recorded no digest.` |
+| Note | `Images are not in the archive. The stored file keeps each tag as exported; nothing is pinned by digest.` With no image: `The stack file names no image outright.` |
+| Pickers | One under each image the deployment would pull, as in [Images and credentials](#images-and-credentials): a radio for `Anonymous (no credentials)` and one for each usable credential set, each required, with the binding of the image stated |
+| Preselected | Nothing. A set that matches the registry's address, a default set and the only fitting set are all unselected. Anonymous is a choice like any other |
+| No usable set | `Anonymous (no credentials)` is shown as text and posted |
+| Not chosen | `Import stack` is refused (`409`, reason `credential_choice_required`) with `Choose how to pull this image.` beside the image. Nothing is created |
+| Pull | The deployment pulls each image through the chosen set and binds the image to it ([Images and credentials](#images-and-credentials)). The import itself pulls nothing |
+| Binding | Resource controls and image bindings of the source are not in the archive. A binding is made only by the deployment |
+
+### Import confirmation
+
+`POST /environments/{id}/stacks/-/import/{upload_id}` with `action=import`. The form carries the CSRF token, `expected_plan`, the name, one choice for each host path, one choice for each image and a value for each secret that is not opened.
+
+| Step | Detail |
+|---|---|
+| 1 | Administrator, and the environment. The upload is held for this user, session and environment, else `The upload is gone` |
+| 2 | The plan is made again from the held archive and the host and compared with `expected_plan`, else `changed_since_review` |
+| 3 | No collision, every secret opened or entered, every host path decided, no volume bound to dockmin's own paths, every host path or share confirmed, else the review again with the refusal ([Import refusals](#import-refusals)) |
+| 4 | A credential choice for each image the deployment pulls, else `credential_choice_required` |
+| 5 | The helper image, when volume data is to be written; the build contexts are read from the held file |
+| 6 | The stack name is locked, and the checks of a [create](#create) run on the stored file: the pre-check, the restrictions, the existing objects, the container name and port collisions, and the credential resolution |
+| 7 | Each volume to fill is locked, checked absent, created, labelled and written, one at a time. A volume with a host path or share must read empty through the helper before its write |
+| 8 | In one transaction: the stack row, the variables, the companion files, the build contexts, the stack's access control and the success row. A dismissal of the same name is cleared |
+| 9 | The held upload is removed. The deployment starts as a job |
+
+| Item | Value |
+|---|---|
+| Plan binding | `expected_plan` is a keyed SHA-256 over the archive's digest, the name, the objects and volumes (including each volume's declared options, its host path or share and whether dockmin's own paths protect it), the skipped volumes, the host path sources, each image's status, the collisions and the variable, file and context lists. The key is random for each process and is never stored, so a restart between the review and the confirmation answers `changed_since_review` |
+| Not in the plan | The choice for each host path, the confirmation of each host path or share, the credential choices and the secret values. Deciding them does not change the plan |
+| Admission | The stored file passes the checks of a create ([Checks](#checks)) |
+| Stack state | Stored as a created stack with origin `Created here` and status `Not deployed` |
+| Held upload | Removed once any volume has been created, whether the import then succeeds or fails. Kept after a refusal that created nothing |
+
+### Import deploy
+
+| Item | Value |
+|---|---|
+| Starts | When the import completes. The import redirects (`303`) to the progress page of the first deployment ([Operation progress](#operation-progress)) with the notice `Imported compose stack {name}: {N} volumes written, {N} variables.` (`volume` and `variable` when the count is 1), and up to three warnings of the checks |
+| Operation | The first deployment, as after a [create](#create): the credential choices of the review, the container name and port check on, the pulls, `up`, and the bindings ([Deploy and redeploy](#deploy-and-redeploy)) |
+| Recorded | `stack_deployed`, with the image bindings ([Recorded actions](#recorded-actions)) |
+| Job limit | The import reserves a job slot first. With none free it answers `429`, page `Too many operations are running`, and creates nothing |
+| Deployment refused or failed | The stack, its volumes and their data stay. The progress page shows the outcome. The stack is deployed from its page |
+| Job cannot start after the import | `429`, page `Stack imported`, alert `The stack was not deployed` with the reason, and `The compose stack {name} exists with its files, variables and volume data. Deploy it from its page.` Facts: Stack, Variables, Files, Build contexts, Volumes written, Volume data, Owner. Buttons `Open the stack`, `Back to stacks` |
+| Owner | `You`, or `Not recorded. An administrator can assign access to the stack.` |
+
+### Import failure behaviour
+
+| Stage | Result |
+|---|---|
+| Before the first volume is created | Nothing is changed. The upload stays held |
+| A volume cannot be written, or a later check refuses the stack | Every volume this import created is removed, in reverse order, and no stack record is written. Only a volume this import created is removed, without force. The page answers `502`, `The import failed`: `The archive's data could not be written to the host. Every volume this import created was removed.` The upload is removed |
+| A volume with a host path or share holds a file, or cannot be read as empty | The volumes this import created are removed, in reverse order. The page answers `502`, `The import failed`, with the `mount_not_empty` message and the removal sentence. Files already written to a host path or share by an earlier volume stay there. The upload is removed |
+| A volume cannot be removed | The same page: `The archive's data could not be written to the host. These volumes could not be removed; remove them from the volumes list: {names}.` The row records the names in `volumes_kept` |
+| A refusal of the stack after a volume was created (a name in use, a refused file) | The volumes are removed and the refusal is shown as for any refusal |
+| The request is cancelled or the client leaves | The volumes are removed. A failure row with reason `interrupted` is written on a session of its own |
+| The helper container | Removed when its volume has been written, however that ends |
+| The stack record | Written last, in one transaction with the success row. A failed import leaves none |
+
+### Import refusals
+
+A refusal at the confirmation renders the review again at the status shown, with the error summarised at the top, unless the table names another page. A refusal that created nothing keeps the upload held.
+
+| Condition | Status | Page | Message | Reason |
+|---|---|---|---|---|
+| Not an administrator, an environment or upload id of the wrong form | 404 | | Not found | No row |
+| The upload is not held for this session, user and environment, or was discarded | 409 | `The upload is gone` | `This upload is no longer held. Upload the archive again; nothing was changed.` Link `Upload the archive again` | `upload_gone` |
+| The plan differs from the review's | 409 | The review | `The plan changed since you reviewed it; nothing was changed.` | `changed_since_review` |
+| A name collides | 409 | The review | `Names this import would create are already in use: {kind} {name}; ...` for up to ten, with the table of collisions | `collision` |
+| A secret is neither opened nor entered | 409 | The review | `The values of some secrets are neither opened nor entered.` | `secrets_needed` |
+| A host path has no choice | 409 | The review | `Choose what to do with each host path the stack uses.` | `paths_undecided` |
+| The upload is already being imported | 409 | The review | `This upload is already being imported.` | `import_running` |
+| A volume's `device` is a path dockmin's own container mounts | 409 | The review | `The volume's device option names a path that the container dockmin runs in has mounted, or dockmin cannot establish which paths it mounts. Data cannot be imported into it from dockmin.` | `self_protected` |
+| A volume bound to a host path or share is not confirmed | 409 | The review | `Confirm writing onto each host path or share a volume mounts: {paths}.` | `mounts_unconfirmed` |
+| A volume bound to a host path or share holds a file or cannot be read as empty | 502 | `The import failed` | `The directory or share {target} already holds files or could not be read as empty. Nothing is written onto existing files.` and the removal sentence of [Import failure behaviour](#import-failure-behaviour) | `mount_not_empty` |
+| An image has no credential choice | 409 | The review | `Choose how to pull this image.` beside the image | `credential_choice_required` |
+| The host has no image for the helper | 409 | The review | `The host has no image to create the helper container from. Pull or load an image on the host, then try again.` | `helper_image_missing` |
+| The stack file is refused by the checks of a create | The status of the check | The review, with the check's messages | [Checks](#checks), [Errors](#errors) | The check's reason |
+| The stack name is in use, or project objects exist | 409 | The review | The collisions | `name_in_use`, `preexisting_objects` |
+| Another action holds the stack or a volume | 409 | `This stack is busy` | [Locks and busy](#locks-and-busy) | `object_busy` |
+| Too many operations are running | 429 | `Too many operations are running` | The job limit | No row |
+| The host is unreachable, or did not answer in time | 503 | The host message | [Host failures](Usage-Containers#host-failures) | `unreachable`, `outcome_unknown` |
+| The data could not be written | 502 | `The import failed` | [Import failure behaviour](#import-failure-behaviour) | [Failure reasons](Administration-Activity#stack-import-rows) |
+
+### Import limits
+
+| Limit | Value |
+|---|---|
+| Upload | 7 GiB as uploaded, with 64 KiB of multipart framing |
+| Upload time | 3,600 seconds for the whole body; 15 seconds without a body message. The 256 KiB body cap and 30 second deadline of every other route are unchanged ([Body size](Reference-Deployment#body-size)) |
+| Free space | At least 256 MiB free on the data volume before the first byte, plus the declared length when the request has one, and after every write |
+| Entries | 2,000,000 across every volume |
+| File data | 64 GiB across every volume |
+| Decompressed bytes read | The file data limit, plus the volume allowance (8 KiB for each allowed entry and 2 MiB), plus 128 KiB, 20 files of 64 KiB and 64 MiB for the documents, plus the 16 MiB manifest and 17 MiB for each volume's manifest and `skipped.json`. Past it the archive is refused and no entry is named |
+| Volumes | At most 64, the limit of the manifest |
+| Stack file, companion files, build contexts | As [Export limits](#export-limits) and [Create](#create) |
+| Validation at once | 2 archives across the process, shared with volume import and build context validation |
+| Held uploads | 1 for each user and kind, 4 in all, 30 minutes. A stack upload and a container upload by the same user are held together. A newer upload by the same user of the same kind replaces the earlier one; the oldest is dropped past four. An upload whose import is running is never dropped and does not expire |
+| Removed | On a refused archive, a failed upload, a newer upload by the same user, discard, expiry, shutdown, and at start, when the whole directory is deleted. When any volume has been created, and when the import succeeds |
+| Usable by | The user, the session and the environment that uploaded it |
+| Unlock | 5 attempts for each session, shared with container import |
+| Write stall | The import fails when the host accepts no byte for 60 seconds. The host's reply is waited for 600 seconds |
+| Write time | No total limit |
+| Memory | Each volume's tar is rebuilt in a worker thread in steps of at most 256 KiB. The stack file, the plain files and the entered values are held in memory. A held upload keeps its file's text and the opened secret values in memory until the upload is dropped |
+
+The held file is `{data directory}/stack-import/{32 hexadecimal digits}.tar.gz`, mode `0600`, written under a `.partial` name and renamed when complete ([Data directory](Reference-Deployment#data-directory)). The reverse proxy limits are in [Deployment](Reference-Deployment#reverse-proxy-limits-for-stack-imports).
+
+### Import format versions
+
+| Item | Value |
+|---|---|
+| Read | `format_version` `1`, and every earlier version a later release reads |
+| Newer archive | Refused when the `format_version` of the manifest, or of a volume manifest in it, is above the version the release knows. The message names the version: `The archive's format version is {N}; this build reads up to 1.` |
+| Written | [Export format version](#export-format-version) |
 
 ## Adopt
 
@@ -1841,6 +2433,30 @@ The read answers a page titled `Read from host: {project} on {environment}`, not
 | First redeploy | Through the [redeploy confirmation](#deploy-and-redeploy), which names the containers Compose may recreate. Compose recreates the containers whose configuration differs from the stored file |
 | Recorded | `stack_adopted` with `file_source` and `as_is` ([Recorded actions](#recorded-actions)) |
 
+## Stack list
+
+| Item | Value |
+|---|---|
+| Columns | Stack, Status, Last operation, Origin, Actions |
+| Filter | `q`, `Name contains`. `Reset` opens the list with no filter and the default order |
+| Page size | 25 by default; `limit` 1 to 500 |
+| Paging | `cursor`; an invalid cursor answers `400` |
+| Sortable | The Stack header |
+| Default order | `name` ascending |
+
+### Sorting
+
+The rules of [Sorting](Usage-Containers#sorting) apply: `sort` and `dir`, the header link, the cursor, and the `400` answers (`Sort by one of the listed columns.`, `Choose ascending or descending.`, `The page link is not valid.`).
+
+| Column | `sort` | Orders by |
+|---|---|---|
+| Stack | `name` | Name |
+
+- Status, Last operation and Origin cannot be sorted.
+- The sort applies to the stacks the viewer may see and that match `q`, before they are cut into pages.
+- The section [Projects not managed here](#projects-not-managed-here) is not affected by it.
+- The [JSON API](#json-api) list is always ordered by name.
+
 ## Projects not managed here
 
 The stack list of an administrator ends with the section `Compose projects not managed here`.
@@ -1902,7 +2518,7 @@ A refusal renders the stack list at its status, with the message above the list.
 |---|---|
 | Hidden | A dismissed project is left out of the list while its dismissal applies |
 | Count | `{N} dismissed entries are hidden.` with `Show dismissed`, which opens `?dismissed=1`. The count covers every dismissal that applies. Administrators only, as is the section of projects not managed here |
-| Show dismissed | The list holds only the dismissed projects, each with the chip `Dismissed`, the time and the username (the name is left out once the user is deleted). The line reads `Showing {N} dismissed entries.` with `Hide dismissed`, which returns to the ordinary list |
+| Show dismissed | The list holds only the dismissed projects, each with the chip `Dismissed`, the time and the username (the name is left out once the user is deleted). The line reads `Showing {N} dismissed entries.` with `Hide dismissed`, which returns to the ordinary list. `Show dismissed` and `Hide dismissed` keep `sort` and `dir` |
 | Applies | The project has no container, and every volume and network that carries its label is one the dismissal named. Fewer objects than were named still apply |
 | Stops applying | A container carries the label, or a volume or network the dismissal did not name does. A volume created again under the same name is a new object, and so is a network with a new id |
 | After it stops | The project is in the ordinary list again with the note `Dismissed earlier; it has changed since`, and `Dismiss` is offered again |
@@ -1958,9 +2574,10 @@ One operation runs on a stack at a time. A second is refused at once; it does no
 
 | Held by | Key |
 |---|---|
-| Create, save, add, edit or remove a file, add, replace or remove a build context, deploy, redeploy, start, stop, restart, remove, forget, adopt, read from host | The stack in its environment |
+| Create, save, add, edit or remove a file, add, replace or remove a build context, deploy, redeploy, start, stop, restart, remove, forget, adopt, read from host, export | The stack in its environment |
 | Deploy, redeploy | Also each project volume name |
 | Remove with volumes | Also each volume to be deleted |
+| Export | Also each chosen volume |
 
 - Checking a file takes no lock.
 - Swarm stacks hold the same stack key and also the locks of the objects they touch ([Swarm stack locks](#swarm-stack-locks)).
@@ -1973,7 +2590,7 @@ One operation runs on a stack at a time. A second is refused at once; it does no
 | Stack operations | Redeploy, start, stop, restart and remove are busy while an action runs on any container of the project |
 | Volumes | Volume create and remove on a name held by a deploy or remove are busy |
 
-Message: `{Who} started a {action} on this stack {N} seconds ago and it has not finished. Wait for it to complete, then try again.` (`409`, reason `object_busy`). `{Who}` is `You`, `Another user` or, for administrators, the holder's name. The action is `create`, `update`, `deploy`, `redeploy`, `start`, `stop`, `restart`, `remove`, `forget`, `adopt` or `read`. The holders follow the table in [Containers](Usage-Containers).
+Message: `{Who} started a {action} on this stack {N} seconds ago and it has not finished. Wait for it to complete, then try again.` (`409`, reason `object_busy`). `{Who}` is `You`, `Another user` or, for administrators, the holder's name. The action is `create`, `update`, `deploy`, `redeploy`, `start`, `stop`, `restart`, `remove`, `forget`, `adopt`, `read` or `export`. The holders follow the table in [Containers](Usage-Containers).
 
 ## Statuses
 
@@ -2109,6 +2726,7 @@ Beneath the data directory:
 |---|---|
 | `stacks/{token}/compose.yaml` | The working copy of one stack's file. `{token}` is 32 random hexadecimal digits chosen at create. The directory is `0700`, the file `0600` |
 | `stacks/{token}/{file name}` | A [companion file](#companion-files) that Compose reads as an environment file or as a Compose file, written before an invocation, `0600`. Not present for a file used only as a config or secret source |
+| `stack-import/` | One file for each held stack import upload ([Import limits](#import-limits)) |
 | `compose-work/` | Per-invocation work directories, which hold `sources.yaml` when the stack has config or secret files ([Data directory](Reference-Deployment#data-directory)). A build's work directory holds the extracted [build context](#build-contexts), deleted when the build ends |
 
 | Rule | Value |
@@ -2140,12 +2758,14 @@ Every operation records one activity row, for success and for failure, with the 
 | `stack_forgotten` | Forget |
 | `stack_adopted` | Adopt, from a pasted file or from a read |
 | `stack_files_read` | Read from host: one row for each read, whatever its result ([Read from host](#read-from-host)) |
+| `stack_export_started`, `stack_exported` | Export of a Compose or a Swarm stack ([Export](#export)). Keys: [Activity](Administration-Activity#stack-export-rows) |
+| `stack_imported` | Import of a Compose or a Swarm stack ([Import (Compose)](#import-compose)). Keys: [Activity](Administration-Activity#stack-import-rows). The deployment that follows writes `stack_deployed` |
 | `stack_variable_revealed` | Reveal of a secret variable, of a Compose or a Swarm stack ([Reveal a secret variable](#reveal-a-secret-variable)). Keys: [Activity](Administration-Activity) |
 | `stack_dismissed`, `stack_dismissal_cleared` | Dismiss and restore of a project or namespace that is not managed here ([Dismiss](#dismiss)). Keys: [Activity](Administration-Activity) |
 
 | Detail key | Present on |
 |---|---|
-| `stack_id` | All except `stack_files_read`, `stack_variable_revealed`, `stack_dismissed` and `stack_dismissal_cleared` |
+| `stack_id` | All except `stack_files_read`, `stack_variable_revealed`, `stack_dismissed`, `stack_dismissal_cleared`, `stack_export_started` and `stack_exported`. `stack_imported` carries it on success |
 | `origin` | `stack_created` (`created`) |
 | `compose_digest` | `stack_created`, `stack_updated`, `stack_deployed`, `stack_redeployed`, `stack_adopted`: SHA-256 of the file |
 | `resolved_digest` | `stack_deployed`, `stack_redeployed`: SHA-256 of the resolved configuration with secret values masked |
@@ -2198,6 +2818,7 @@ Every operation records one activity row, for success and for failure, with the 
 - A refusal on access leaves no row: a stack the user may not see, a user who lacks the access level, a malformed name, a non-administrator on forget, adopt or read, and a standard user's request whose access could not be decided because the host could not be read. Every other failure leaves a row.
 - A row never holds a variable value, the content of a file, Compose output, Docker's text, a path beneath the data directory or a certificate.
 - `stack_variable_revealed`, `stack_dismissed` and `stack_dismissal_cleared` do not start a refresh of the environment's counts ([Environments](Usage-Environments)).
+- `stack_export_started` and `stack_exported` hold counts and the secret mode, never a variable name, a value, a file name or a passphrase.
 - The failure reasons are those of [Errors](#errors), and `interrupted`.
 
 ## JSON API
@@ -2448,6 +3069,9 @@ All paths are under `/environments/{id}/swarm/stacks`.
 | Redeploy | `/{namespace}/redeploy` | `POST` |
 | Remove confirmation, remove | `/{namespace}/remove` | `GET`, `POST` |
 | Forget confirmation, forget | `/{namespace}/forget` | `GET`, `POST` |
+| Export confirmation | `/{namespace}/export` | `GET` |
+| Export download | `/{namespace}/export` | `POST` |
+| Import ([Import pages](Usage-Swarm#import-pages-swarm-stacks)) | `/-/import`, `/-/import/{upload_id}`, `/-/import/{upload_id}/unlock`, `/-/import/{upload_id}/cancel` | `GET`, `POST` |
 | Access control | `/{namespace}/access`, `/{namespace}/access/delete` | `POST` |
 | Reveal a secret variable | `/{namespace}/variables/{variable_id}/reveal` | `POST` |
 | Masked row of a secret variable | `/{namespace}/variables/{variable_id}` | `GET` |
@@ -2461,7 +3085,7 @@ All paths are under `/environments/{id}/swarm/stacks`.
 - `{tab}` of a managed stack is `overview` (default), `file`, `variables`, `files`, `logs`, `automation` or `access`, labelled `Overview`, `Compose file`, `Variables`, `Files`, `Logs`, `Automation` and `Access`. `{tab}` of a namespace that is not managed is `overview`, `logs` or `access`. Any other value answers `404`. `access` answers `403` to standard users.
 - A name that folds to a managed stack's name reaches that stack, whatever its spelling.
 - A form larger than 256 KiB in total answers `413`. Every form, confirmation and job page is sent with `Cache-Control: no-store`.
-- Every `POST` redirects (`303`) on success: to the progress page for create, redeploy and remove; to the stack with a notice for save and adopt; to the Files tab with a notice for adding, editing and removing a file; to the redeploy confirmation for `Save and review redeploy`; to the list for forget. A refusal renders a page at the real status code.
+- Every `POST` except the export download redirects (`303`) on success. The export download answers `200` with the archive ([Export (Swarm stacks)](Usage-Swarm#export-swarm-stacks)). The redirects go: to the progress page for create, redeploy and remove; to the stack with a notice for save and adopt; to the Files tab with a notice for adding, editing and removing a file; to the redeploy confirmation for `Save and review redeploy`; to the list for forget. A refusal renders a page at the real status code.
 - `/-/validate`, `/-/adopt/{namespace}/validate` and `/{namespace}/validate` return a fragment for htmx requests and the whole form otherwise.
 - `/-/adopt/{namespace}/read` and `/-/adopt/{namespace}/as-is` answer `404` to standard users, before any read. `/-/adopt/{namespace}/as-is` takes the hidden field `read_token`. `/-/adopt/{namespace}?read={token}` fills the paste form from a held result; `{token}` is 22 characters from `A-Za-z0-9_-`, and any other form answers `422`.
 
@@ -3015,12 +3639,29 @@ The list is at `/environments/{id}/swarm/stacks`, titled `Swarm stacks`.
 | Name the page cannot open | The name is shown as text with `Its name is not one this page can open.` |
 | Leftovers only | A namespace that is not managed and has no service, counting services the user may not see. The row reads `No services. Left behind: {N} configs, {N} secrets, {N} networks, {N} volumes visible on this manager`, naming only the kinds that are present |
 | Leftovers listed | Configs, secrets and networks the user may see, and the volumes visible on the manager that carry the namespace label and that the user may see: at most 20 of each, then `and {N} more not listed`. A config or secret links to its page, a network and a volume to theirs. A name or id its page cannot open is shown as text. `The volumes on this manager could not be read.` when the manager's volumes cannot be listed |
-| Dismissed | `{N} dismissed entries are hidden.` with `Show dismissed` (`?dismissed=1`) above the table, shown to every user who sees the list. Dismissed namespaces are left out of the list; with `Show dismissed` the list holds only them, each with the chip `Dismissed`, the time and the username, and `Hide dismissed` returns |
+| Dismissed | `{N} dismissed entries are hidden.` with `Show dismissed` (`?dismissed=1`) above the table, shown to every user who sees the list. `Show dismissed` and `Hide dismissed` keep `sort` and `dir`. Dismissed namespaces are left out of the list; with `Show dismissed` the list holds only them, each with the chip `Dismissed`, the time and the username, and `Hide dismissed` returns |
 | Actions | `Details`; `Adopt` for administrators where [offered](#adopt-a-swarm-stack); `Dismiss` and `Restore` for administrators ([Dismiss a namespace](#dismiss-a-namespace)) |
 | Create | `Create stack` for users who may create |
 | Filter | `q`, `Name contains`, at most 128 characters |
-| Limit | 500 rows: `{N} stacks match; the first {M} are listed. Narrow the filter to see the others.` |
+| Limit | 500 rows: `{N} stacks match; the first {M} are listed. Narrow the filter to see the others.` Under an active sort: `{N} stacks match; the first {M} by name are listed. The sort applies only to the entries shown. Narrow the filter to see the others.` |
+| Order | By name, folded. The Namespace, State, Last operation and Services headers sort the list ([Sorting](#sorting-swarm-stacks)) |
 | Compose list | On a Swarm environment it reads `Swarm stacks are listed under Swarm stacks. This list shows Compose stacks only.` |
+
+#### Sorting Swarm stacks
+
+The rules of [Sorting](Usage-Containers#sorting) apply: `sort` and `dir`, the header links, and the `400` answers (`Sort by one of the listed columns.`, `Choose ascending or descending.`). The list has no cursor.
+
+| Column | `sort` | Orders by | Empty value |
+|---|---|---|---|
+| Namespace | `name` | Name, ignoring case | None |
+| State | `state` | Rank: `active`, `partial`, `inactive`, `error`, `unknown` ([Swarm stack statuses](#swarm-stack-statuses)) | A namespace that is not managed |
+| Last operation | `last` | Time of the last operation | A namespace that is not managed, and a stack with no operation |
+| Services | `services` | Number of services | None |
+
+- Empty values come first ascending and last descending.
+- Ties break by name (ignoring case), then id, in the sort direction.
+- A sort orders the rows of the one page. When more than 500 stacks match, the 500 listed are the first by name and the sort orders only those.
+- Submitting the filter keeps `sort` and `dir`. With JavaScript, a header link and the filter replace the results region in place; without it, each returns the full page.
 
 | Tab of a managed stack | Content |
 |---|---|
@@ -3139,12 +3780,12 @@ One operation runs on a stack at a time. A second is refused at once.
 
 | Held by | Key |
 |---|---|
-| Create, save, deploy, redeploy, remove, forget, adopt, reconstruct from the cluster | The stack, by its folded name |
+| Create, save, deploy, redeploy, remove, forget, adopt, reconstruct from the cluster, export | The stack, by its folded name |
 | Deploy, redeploy, remove | Also each existing service, config and secret the plan touches |
 
 - The service, config and secret pages report those objects busy, and the stack reports busy when one of those pages holds a member.
 - Objects the sequence creates were not held by anyone when they were created.
-- The message and reason are those of [Locks and busy](#locks-and-busy). The action is `create`, `update`, `deploy`, `redeploy`, `remove`, `forget`, `adopt` or `read`.
+- The message and reason are those of [Locks and busy](#locks-and-busy). The action is `create`, `update`, `deploy`, `redeploy`, `remove`, `forget`, `adopt`, `read` or `export`. An export also holds each chosen volume.
 
 ### Swarm stack statuses
 
@@ -3204,6 +3845,8 @@ Swarm stack operations use the `stack_*` actions with `kind` set to `swarm`. Cat
 | `stack_forgotten` | Forget |
 | `stack_adopted` | Adopt, from a pasted file or from a reconstruction |
 | `stack_files_read` | Reconstruct from the cluster: one row for each reconstruction, whatever its result |
+| `stack_export_started`, `stack_exported` | Export ([Export (Swarm stacks)](Usage-Swarm#export-swarm-stacks)). Keys: [Activity](Administration-Activity#stack-export-rows) |
+| `stack_imported` | Import ([Import (Swarm stacks)](Usage-Swarm#import-swarm-stacks)). Keys: [Activity](Administration-Activity#stack-import-rows). The deployment that follows writes `stack_deployed` |
 | `stack_variable_revealed` | Reveal of a secret variable of a Swarm stack ([Reveal a secret variable](#reveal-a-secret-variable)) |
 | `stack_dismissed`, `stack_dismissal_cleared` | Dismiss and restore of a namespace that is not managed here ([Swarm stack list and page](#swarm-stack-list-and-page)) |
 

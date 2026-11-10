@@ -61,6 +61,7 @@ TLS is on with a supplied certificate or a generated self-signed one ([Certifica
 | Any other method | `400`, `Use HTTPS`, `Connection: close`. No redirect, so a request body sent in clear is not forwarded |
 | A `Host` that is not accepted, or a target that is not a path | `400`, `Invalid request`, `Connection: close` |
 | WebSocket handshake | Refused (close code 1008) |
+| Logging | With `DOCKMIN_ACCESS_LOG` on, a `400` and a refused WebSocket handshake each write a line ([Access log](#access-log)). A `308` writes none |
 
 | `Host` rule | Value |
 |---|---|
@@ -85,7 +86,7 @@ dockmin reads the client address and the request scheme from `X-Forwarded-For` a
 | Client address | Send `X-Forwarded-For` with the client's address |
 | Scheme | Send `X-Forwarded-Proto: https`. dockmin then treats the request as HTTPS and sends `Strict-Transport-Security` |
 | `Host` | Preserve the public host, or list the public origin in `DOCKMIN_TRUSTED_ORIGINS` ([below](#terminals-and-streams-behind-a-reverse-proxy)) |
-| Request bodies | Allow at least 256 KiB. Larger bodies are for `POST /restore/archive` ([Reverse proxy limits for backups](#reverse-proxy-limits-for-backups)) and the build context upload ([Reverse proxy limits for build contexts](#reverse-proxy-limits-for-build-contexts)) only |
+| Request bodies | Allow at least 256 KiB. Larger bodies are for `POST /restore/archive` ([Reverse proxy limits for backups](#reverse-proxy-limits-for-backups)), the build context upload ([Reverse proxy limits for build contexts](#reverse-proxy-limits-for-build-contexts)), the volume import upload ([Reverse proxy limits for volume imports](#reverse-proxy-limits-for-volume-imports)) and the stack and container import uploads ([Reverse proxy limits for stack imports](#reverse-proxy-limits-for-stack-imports)) only |
 | Security headers | dockmin sends its own ([Security headers](#security-headers)). A header the proxy adds is sent in addition |
 | TLS and renewal | The proxy's |
 | Proxy on the same host | List `127.0.0.1` and `::1` in `DOCKMIN_TRUSTED_PROXIES` |
@@ -188,6 +189,9 @@ An error from these layers is an HTML page, an `error_state` fragment for an HTM
 | After the response has started | The same conditions end the request as a client disconnect |
 | Exempt | `POST /restore/archive`. Its limits: [Backups](Administration-Backups#upload) |
 | Own cap | `POST /environments/{id}/stacks/{name}/contexts/-/upload`: 16 MiB and 64 KiB, within 300 s. Its limits: [Stacks](Usage-Stacks#build-contexts) |
+| Own cap | `POST /environments/{id}/volumes/-/import`: 7 GiB and 64 KiB, within 3,600 s. Its limits: [Volumes](Usage-Volumes#import-limits) |
+| Own cap | `POST /environments/{id}/stacks/-/import` and `POST /environments/{id}/swarm/stacks/-/import`: 7 GiB and 64 KiB, within 3,600 s. Its limits: [Stacks](Usage-Stacks#import-limits) |
+| Own cap | `POST /environments/{id}/containers/-/import`: 7 GiB and 64 KiB, within 3,600 s. Its limits: [Containers](Usage-Containers#import-limits) |
 | Memory | Multipart parts under the cap stay in memory; nothing is written to `/tmp` |
 
 Limits inside the cap are checked by the routes: a Compose file is at most 131,072 bytes and each PEM field at most 65,536 bytes.
@@ -426,7 +430,8 @@ A configuration error that is none of these is logged as `configuration_invalid`
 | `login_failed` | warning | `user_id`, `reason`, `address`, `method`, and `username` when the sign-in was a password one and `user_id` is set |
 | `login_refused` | warning | `reason`, `address`, `method`, and `user_id` and `username` when the account exists |
 | `logout_succeeded` | info | `user_id`, `username`, `address`, `method`, and `reason` when an access platform session ended |
-| `http_request` | info | `method`, `path`, `status`, `duration_ms`, `address`, `user_id`; only when `DOCKMIN_ACCESS_LOG` is `true` ([Access log](#access-log)) |
+| `http_request` | info | `method`, `path`, `status`, `duration_ms`, `address`, `user_id`, and `listener` on the redirect listener; only when `DOCKMIN_ACCESS_LOG` is `true` ([Access log](#access-log)) |
+| `websocket_connection` | info | `path`, `status`, `close_code`, `duration_ms`, `address`, `user_id`, and `listener` on the redirect listener; only when `DOCKMIN_ACCESS_LOG` is `true` ([Access log](#access-log)) |
 
 - `httpx`, `httpcore` and the `websockets` loggers log at `WARNING` or above whatever the log level: at lower levels they log full request URLs or frame contents.
 - Secrets are scrubbed from every line before it is written.
@@ -441,7 +446,7 @@ Every line is one JSON object on stdout, ending in a newline.
 | `level` | `DEBUG`, `INFO`, `WARNING`, `ERROR` or `CRITICAL` |
 | `logger` | The logger's name. Lines of uvicorn's `uvicorn.error` logger are written with `uvicorn.server` |
 | `message` | The event name of the tables on this page, or the library's own text |
-| `request_id` | The id of the HTTP request being served ([Request id](Reference-JSON-API#request-id)). `null` outside a request |
+| `request_id` | The id of the HTTP request or WebSocket connection being served ([Request id](Reference-JSON-API#request-id)). `null` outside a request and on every line of the redirect listener |
 | Event fields | The fields of the event, after `request_id` |
 | `exception` | The formatted traceback, when the line carries one |
 
@@ -450,6 +455,7 @@ Every line is one JSON object on stdout, ending in a newline.
 - The characters ESC (U+001B) and CSI (U+009B) in a string field value are written as the text `\u001b` and `\u009b`.
 - Secrets are scrubbed before the line is serialised ([Logging events](#logging-events)).
 - Parsing the lines with the other logs dockmin writes: [Activity](Administration-Activity).
+- The lines have no `schema_version`. For a record family that has one, it changes only when an existing field changes meaning or is removed. A new event or a new optional field does not change it: `websocket_connection` and `listener` are additions of this kind.
 
 ### Application started
 
@@ -486,14 +492,17 @@ Every line is one JSON object on stdout, ending in a newline.
 
 ### Access log
 
-`DOCKMIN_ACCESS_LOG` is `false` by default ([Configuration](Reference-Configuration#logging-and-diagnostics)). When `true`, dockmin writes one `http_request` line for each HTTP request.
+`DOCKMIN_ACCESS_LOG` is `false` by default ([Configuration](Reference-Configuration#logging-and-diagnostics)). When `true`, dockmin writes one `http_request` line for each HTTP request and one `websocket_connection` line for each WebSocket connection. The redirect listener writes lines for refusals only.
 
 | Item | Value |
 |---|---|
 | Logger, level | `dockmin.access`, `INFO`. Written only when `DOCKMIN_LOG_LEVEL` is `INFO` or lower |
-| Written | After the response has been sent, or after the application raised |
-| Not logged | `/api/health` and `/api/ready`; WebSocket connections; requests to the plain listener when `DOCKMIN_HTTP_MODE` is `redirect` |
+| `http_request` written | After the response has been sent, or after the application raised |
+| `websocket_connection` written | Once, when the application call ends: after the connection closed, after the application raised, or when the upgrade was refused |
+| Not logged | `/api/health` and `/api/ready`, on every listener; a `308` redirect of the redirect listener |
 | Covered | Every answer of the application, including `413`, `429` and `503` from the request limits |
+
+#### `http_request`
 
 | Field | Type | Content |
 |---|---|---|
@@ -503,10 +512,46 @@ Every line is one JSON object on stdout, ending in a newline.
 | `duration_ms` | integer | Milliseconds from the start of the request until the response was sent or the application raised |
 | `address` | string | The client address after the trusted proxy headers are applied. `unknown` when there is none |
 | `user_id` | integer or `null` | The user of the session or API token. `null` for an anonymous request and for a webhook call |
+| `listener` | string | `redirect`, on lines written by the redirect listener. Absent on every other line |
 
 - A standard user who is answered `404` on an administrator route keeps their `user_id` on the line.
-- A webhook token in a path is written as `dkwh_<prefix>_[REDACTED]`, as in every line.
+
+#### `websocket_connection`
+
+The container terminal is the only WebSocket route.
+
+| Field | Type | Content |
+|---|---|---|
+| `path` | string | As in `http_request` |
+| `status` | integer | `101` for an accepted connection. For a connection not accepted: the status of the HTTP response the application sent; `403` when it closed the connection before accepting; `500` when it raised or returned without answering |
+| `close_code` | integer or `null` | The first close of the connection, sent by dockmin or received from the client. `1005` when the client's disconnect carries no code. `1000` when the application returned without a close. `1011` when it raised after the connection was accepted. `null` for a connection refused by an HTTP response or without a close |
+| `duration_ms` | integer | Milliseconds from the start of the handshake until the application call ended |
+| `address` | string | As in `http_request` |
+| `user_id` | integer or `null` | As in `http_request` |
+| `listener` | string | `redirect`, on lines written by the redirect listener. Absent on every other line |
+
+- The line has no `method`.
+- `request_id` is the id of the connection: the `X-Request-Id` header of the upgrade request when it is 1 to 64 letters, digits, `.`, `_` or `-`, otherwise a generated 32-digit hexadecimal id. The id is not sent back. The terminal's activity rows carry the same id.
+- No ticket, header value or frame content is logged. The terminal ticket is sent as the first message, not in the path.
+
+#### Redirect listener
+
+Written only when `DOCKMIN_HTTP_MODE` is `redirect`, with `listener` set to `redirect`.
+
+| Response | Line | `status` | `close_code` |
+|---|---|---|---|
+| `400`, another method or a `Host` that is not accepted | `http_request` | `400` | — |
+| WebSocket handshake | `websocket_connection` | `403` | `1008` |
+| `308` | None | — | — |
+
+- `user_id` and `request_id` are `null`: the listener binds neither.
+- `address` is the address of the connecting socket. The listener reads no forwarded header.
+- In `serve` mode the plain listener runs the application and writes the lines of the other listeners, without `listener`.
+
+#### Redaction
+
 - Query strings are never logged.
+- A webhook token in a path is written as `dkwh_<prefix>_[REDACTED]`, as in every line.
 
 ## Development checks
 
@@ -659,7 +704,7 @@ The binary is located once at start and run by its absolute path. The requiremen
 
 ### Data directory
 
-dockmin creates three directories beneath `DOCKMIN_DATA_DIR` (`/data` in the image) at start. Start fails when any of them is a symbolic link. A self-signed certificate adds `server-tls/`, and backups and restores create two more on demand.
+dockmin creates three directories beneath `DOCKMIN_DATA_DIR` (`/data` in the image) at start. Start fails when any of them is a symbolic link. A self-signed certificate adds `server-tls/`, and backups and restores create two more on demand, and a volume import and a stack import each create one.
 
 | Path | Mode | Content |
 |---|---|---|
@@ -678,6 +723,8 @@ dockmin creates three directories beneath `DOCKMIN_DATA_DIR` (`/data` in the ima
 | `server-tls/` | `0700` | The self-signed certificate and its key ([Self-signed certificate](Administration-Certificate#self-signed-certificate)). Created at start only when the certificate is self-signed |
 | `sqlite-tmp/` | `0700` | SQLite temporary files, when `SQLITE_TMPDIR` names it (the image does). Created at start |
 | `backup-work/` | `0700` | One directory per archive being produced, holding the snapshot and the finished archive. Removed when the download or upload ends, and deleted whole at every process start |
+| `volume-import/` | `0700` | One `0600` file per held volume import upload, `{32 hexadecimal digits}.tar.gz`, written under a `.partial` name until complete. Created at the first upload. Each file is removed when its upload is discarded, expires after 30 minutes, is replaced, or its import ends. The whole directory is deleted at every process start and a symbolic link at that path is removed ([Volumes](Usage-Volumes#held-uploads)) |
+| `stack-import/` | `0700` | One `0600` file per held stack or container import upload, `{32 hexadecimal digits}.tar.gz`, written under a `.partial` name until complete. Created at the first upload. Each file is removed when its upload is discarded, expires after 30 minutes, is replaced, or once a volume or network of its import has been created. The whole directory is deleted at every process start and a symbolic link at that path is removed ([Stacks](Usage-Stacks#import-limits), [Containers](Usage-Containers#import-limits)) |
 | `restore/` | `0700` | One directory per restore, named by the restore id: the uploaded or fetched archive (`archive.tar.gz` for a command-line restore), `staging/`, and after a swap `previous/` (the replaced data) and `rejected/` (restored files that did not start). Deleted at the restore's end or at start, except a directory holding `previous/` or `rejected/`, which is kept and logged as `restore_previous_data_present`. The product never deletes `previous/` or `rejected/` ([Backups](Administration-Backups#paths-and-previous-data)) |
 
 - `backup-work/` and `restore/` must be on the same filesystem as `dockmin.db` and `stacks/`. A restore moves data with renames.
@@ -688,6 +735,8 @@ dockmin creates three directories beneath `DOCKMIN_DATA_DIR` (`/data` in the ima
 |---|---|
 | Producing an archive | 2 × (database size + write-ahead log size) + 64 MiB, plus the archive itself |
 | Receiving a restore upload, or fetching an archive from a bucket | The archive's size, and at least 256 MiB left at every write |
+| Receiving a volume import upload | The declared length of the request when it has one, and at least 256 MiB left at the start and at every write. The file is removed when the import ends |
+| Receiving a stack or container import upload | The declared length of the request when it has one, and at least 256 MiB left at the start and at every write. The file is removed when the import ends |
 | Restoring from the command line | The archive's size plus 256 MiB for the copy the command makes, then the staging space below |
 | Staging a restore | 2 × the total size of the archive's members + 64 MiB |
 | A restore that completes | The uploaded archive, the staged copy, and the replaced data kept in `previous/` |
@@ -702,6 +751,18 @@ dockmin creates three directories beneath `DOCKMIN_DATA_DIR` (`/data` in the ima
 
 - During a restore's swap dockmin answers only the progress page, `/static/` and `/api/health` ([Backups](Administration-Backups#the-offline-gate)). A health check that uses another path fails for the duration of the swap.
 - A gate in phase `failed` refuses `/api/health` as well ([Backups](Administration-Backups#failed-gate)).
+
+### Reverse proxy limits for volume imports
+
+| Path | Requirement |
+|---|---|
+| `POST /environments/{id}/volumes/-/import` | Allow a request body of at least 7 GiB and 64 KiB. nginx: `client_max_body_size 8g;` (its default is 1 MiB). Do not spool the body to a small disk: nginx `proxy_request_buffering off;`. dockmin refuses a body over 7 GiB and 64 KiB with `413`, and answers `408` when no data arrives for 15 s or the body takes more than 3,600 s |
+
+### Reverse proxy limits for stack imports
+
+| Path | Requirement |
+|---|---|
+| `POST /environments/{id}/stacks/-/import`, `POST /environments/{id}/swarm/stacks/-/import`, `POST /environments/{id}/containers/-/import` | Allow a request body of at least 7 GiB and 64 KiB. nginx: `client_max_body_size 8g;` (its default is 1 MiB). Do not spool the body to a small disk: nginx `proxy_request_buffering off;`. dockmin refuses a body over 7 GiB and 64 KiB with `413`, and answers `408` when no data arrives for 15 s or the body takes more than 3,600 s |
 
 ### Reverse proxy limits for build contexts
 

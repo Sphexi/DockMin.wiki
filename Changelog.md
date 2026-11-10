@@ -2,6 +2,36 @@
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). The project uses [Semantic Versioning](https://semver.org/).
 
+## 0.3.0 - 2026-11-09
+
+### Added
+
+- Sortable column headers on the container, image, volume, network, Compose stack, Swarm service, config, secret and Swarm stack lists, with the `sort` and `dir` query parameters: [Sorting](https://github.com/Sphexi/DockMin/wiki/Usage-Containers#sorting).
+- The total size of every image on the host above the image list, read from the Engine's disk usage with each shared layer counted once: [Total size](https://github.com/Sphexi/DockMin/wiki/Usage-Images#total-size).
+- Shift-click range selection on the batch checkboxes of the container, image and volume lists, the environment list and the onboarding review: [Range selection](https://github.com/Sphexi/DockMin/wiki/Usage-Containers#range-selection).
+- The `request_id` filter on the activity log, its downloads and `GET /api/v1/activity`, an exact match backed by a new index: [Request id filter](https://github.com/Sphexi/DockMin/wiki/Administration-Activity#request-id-filter).
+- A `websocket_connection` access line for each WebSocket connection, written with `DOCKMIN_ACCESS_LOG` on: [Access log](https://github.com/Sphexi/DockMin/wiki/Reference-Deployment#access-log).
+- Access lines for refused requests and refused WebSocket handshakes of the redirect listener, with a `listener` field: [Redirect listener](https://github.com/Sphexi/DockMin/wiki/Reference-Deployment#redirect-listener).
+- Links to the Swarm config, Swarm secret and notification channel pages from activity targets, and `Deleted` marks on the event page for those targets and for backups: [Deleted targets](https://github.com/Sphexi/DockMin/wiki/Administration-Activity#deleted-targets).
+- Volume export: an administrator downloads one `local` volume as a `tar.gz` archive of its files with a `manifest.json` (`format_version` 1) and a `skipped.json`, read through a helper container that is never started and is removed when the export ends, with `volume_export_started` and `volume_exported` activity rows: [Export](https://github.com/Sphexi/DockMin/wiki/Usage-Volumes#export).
+- Volume import: an administrator uploads an archive written by a volume export, reviews the volume it creates, and imports it as a new `local` volume owned by the importer, written through a helper container that is never started and removed when the import ends. The upload is checked in full before anything is created, a volume bound to a host path or share needs a separate confirmation, the new volume must be empty, the volume is removed if the write fails, and each import writes a `volume_imported` activity row: [Import](https://github.com/Sphexi/DockMin/wiki/Usage-Volumes#import).
+- Compose stack export: an administrator downloads a managed Compose stack as a `tar.gz` archive with a `manifest.json` (`format_version` 1), `stack/compose.yaml`, plain companion files, build contexts and the data of the `local` volumes chosen on the confirmation. Secret variables and secret files are sealed under a passphrase (Argon2id, AES-256-GCM, with an HMAC over the manifest that opening the values verifies) or left out. The confirmation names every variable, file, context, image digest and host path, and the running containers. Volume, stack and container exports share one limit of one export for each environment and two for the instance. Each export writes `stack_export_started` and `stack_exported` activity rows: [Export](https://github.com/Sphexi/DockMin/wiki/Usage-Stacks#export).
+- Swarm stack export: the same archive for a managed Swarm stack, with the volumes visible on the manager: [Export (Swarm stacks)](https://github.com/Sphexi/DockMin/wiki/Usage-Swarm#export-swarm-stacks).
+- Container export: an administrator downloads a container's create form state, environment, user-defined networks and the data of the named volumes chosen as a `tar.gz` archive. Environment variables marked secret on the confirmation are sealed under a passphrase or left out; every other value is written as plain text. Each export writes `container_export_started` and `container_exported` activity rows: [Export](https://github.com/Sphexi/DockMin/wiki/Usage-Containers#export).
+- Sealing of exported secret values, with the algorithm and parameters and the effect of a lost passphrase: [Export sealing](https://github.com/Sphexi/DockMin/wiki/Reference-Security#export-sealing).
+- Stack import: an administrator uploads a Compose or Swarm stack archive written by a stack export, reviews every object it creates, every host path and every name collision, and imports it as a managed stack owned by the importer. The archive passes the volume import's tar rules. Sealed secret values are opened with the passphrase, limited to 5 attempts for each session, or entered by hand. Each host path, bind source or volume device, is kept or replaced with a new named volume, a volume bound to a host path or share needs a separate confirmation and must be empty, a new stack name renames every name derived from it, and a credential set is chosen for each image with none preselected. Volumes are created and filled before the first deployment, which accepts exactly the volumes the import created. A failed import removes the volumes it created. The upload has its own cap of 7 GiB and 3,600 seconds. Each import writes a `stack_imported` activity row: [Import (Compose)](https://github.com/Sphexi/DockMin/wiki/Usage-Stacks#import-compose), [Import (Swarm stacks)](https://github.com/Sphexi/DockMin/wiki/Usage-Swarm#import-swarm-stacks).
+- Container import: an administrator uploads a container archive written by a container export, reviews the user-defined networks and volumes it needs and each host path, and the create form then opens filled from the archive. Missing networks are created from the archive's options and existing ones are used as they are; volumes are created with the `local` driver and filled; each host path is kept or replaced with a new named volume. Sealed environment values are opened with the passphrase, limited to the same 5 attempts for each session as stack import, or entered by hand. The form's values are held on the server under an id, and the URL carries only that id. The container is created by the form, with its restrictions, credential choice and start option unchanged. A failed import removes the networks and volumes it created. The upload has its own cap of 7 GiB and 3,600 seconds, and shares the hold of stack import. Each import writes a `container_imported` activity row: [Import](https://github.com/Sphexi/DockMin/wiki/Usage-Containers#import).
+
+### Changed
+
+- The Request value on the activity event page links to the log filtered by that id.
+- A WebSocket connection is given a request id, so the activity rows and log lines written during a terminal session carry one.
+- `backup_downloaded` activity rows record the id of the backup record as the target id.
+
+### Fixed
+
+- Duplicating a container created on a user-defined network showed the network's id as a second network row.
+
 ## 0.2.2 - 2026-11-08
 
 ### Changed
