@@ -29,13 +29,27 @@ uv sync
 
 The sync creates `.venv` and installs the runtime and development dependencies from `uv.lock`. Every tool below runs from `.venv/bin/`.
 
+## Build from source
+
+Build the image from a clone of the repository. Requirements: Docker with BuildKit, `git`, and network access to Docker Hub and the Python package index.
+
+```bash
+git clone https://github.com/Sphexi/DockMin.git dockmin
+cd dockmin
+docker build -t dockmin:local .
+```
+
+- Success: the build output ends with `naming to docker.io/library/dockmin:local`.
+- To run the built image with `docker run`, use the [Quick start](https://github.com/Sphexi/DockMin/wiki/Getting-Started-Quick-Start#start-dockmin) command with `dockmin:local` as its last argument.
+- `dockmin:local` is the default of `DOCKMIN_IMAGE` for [Compose](https://github.com/Sphexi/DockMin/wiki/Getting-Started-Installation-Compose#get-the-source-and-image).
+
 ## Checks
 
 | Check | Tool | Scope |
 |---|---|---|
 | Lint | `ruff` | `app`, `tests`, `scripts`, `updater` |
 | Format | `ruff` formatter | `app`, `tests`, `scripts`, `updater` |
-| Types | `mypy` | `app`, `tests` and `updater`, strict |
+| Types | `mypy` | `app`, `tests`, `updater` and `scripts`, strict |
 | Tests | `pytest` | `tests`, 4 workers (`-n 4 --dist loadgroup`) |
 
 Run all four in order. The run stops at the first failure.
@@ -61,8 +75,15 @@ Apply the formatter:
 
 - A change is ready when all four checks pass.
 - Lint, format, type and test settings are in `pyproject.toml`. Line length is 100.
-- `mypy` takes its paths (`app`, `tests`, `updater`) and strict mode from `[tool.mypy]` in `pyproject.toml`. Pass no path.
+- `mypy` takes its paths (`app`, `tests`, `updater`, `scripts`) and strict mode from `[tool.mypy]` in `pyproject.toml`. Pass no path.
 - The steps are listed in `scripts/check.py`.
+
+## Schema files
+
+| Item | Rule |
+|---|---|
+| Regeneration | `schemas/` holds generated, committed files: [`openapi.json`](https://github.com/Sphexi/DockMin/blob/main/schemas/openapi.json) and the log record, activity record, export manifest, volume manifest and backup manifest JSON Schema files. Run `.venv/bin/python scripts/public_schemas.py --write` when an API route, a record or a manifest changes. `--check` reports stale files and removed operations or properties; `tests/test_public_schemas.py` fails when a committed file is stale |
+| Compatibility | A new field, event or operation is additive and changes no version. A field removed, renamed or changing meaning bumps the format version and adds a new schema file beside the old one, which stays. Nothing is removed from `openapi.json` within `/api/v1` |
 
 ## Running tests
 
