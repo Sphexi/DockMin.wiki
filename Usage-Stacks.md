@@ -46,7 +46,7 @@ One name space exists per environment. A Compose project, a Swarm stack and a Sw
 
 ### Stack page
 
-The stack page has these tabs. The services table of the Overview tab has the columns `Service`, `Image` and `Containers`. Each container links to its page and shows its state, with a `Logs` link. `Not in the file` marks a service the file does not declare; `No container` and `{N} containers you cannot see` fill the rest.
+The stack page has these tabs. The services table of the Overview tab has the columns `Service`, `Image` and `Containers`. Each container links to its page and shows its state and health badges as on the [container list](Usage-Containers#container-list), with a `Logs` link. `Not in the file` marks a service the file does not declare; `No container` and `{N} containers you cannot see` fill the rest.
 
 | Tab | Content |
 |---|---|
@@ -66,7 +66,14 @@ The stack page has these tabs. The services table of the Overview tab has the co
 
 ## Statuses
 
-The list and page show the status recorded when an operation ended. It is not updated by changes made to the containers elsewhere; the page lists live container states below it.
+The list and page show the state of the project's containers on the host when the page loads, read with one container list request:
+
+- `Running`: every container runs.
+- `Partly running`: some containers run.
+- `Stopped`: none runs, or a stack recorded as running has no containers. A stack with no containers otherwise keeps its recorded `Error` or `Not deployed`.
+- Host unreachable: the status recorded when the last operation ended.
+- `Start`, `Stop` and `Restart` follow the status shown.
+- The JSON API returns the recorded status.
 
 | Status | Label | Recorded when |
 |---|---|---|
