@@ -3,6 +3,7 @@ Activity actions of Compose stacks, Swarm stacks, secret variable reveals and di
 **Contents**
 
 - [Compose stacks](#compose-stacks)
+- [Git-backed stacks](#git-backed-stacks)
 - [Files, contexts and builds](#files-contexts-and-builds)
 - [Swarm stacks](#swarm-stacks)
 - [Swarm deployment outcomes](#swarm-deployment-outcomes)
@@ -21,7 +22,7 @@ Every operation writes one row for success and for failure, with the stack's nam
 | `stack_redeployed` | Redeploy, including the one that follows adopt with `Deploy now`; `container-updater` |
 | `stack_started` | Start |
 | `stack_stopped` | Stop |
-| `stack_restarted` | Restart by a user (actor the user, category `user_action`); restart by `stack-restarter` |
+| `stack_restarted` | Restart by a user (actor the user, category `user_action`); restart by `stack-restarter`. For a Swarm stack only `stack-restarter` writes it, with `kind` `swarm` |
 | `stack_removed` | Remove |
 | `stack_forgotten` | Forget |
 | `stack_adopted` | Adopt, from a pasted file or from a read |
@@ -36,7 +37,7 @@ Every operation writes one row for success and for failure, with the stack's nam
 | `compose_version` | Create, update, deploy, redeploy, start, stop, restart, adopt |
 | `services` | Create, deploy, redeploy, adopt: the number of services. `stack_restarted`: the names of the services stopped and started |
 | `variables`, `secret_variables` | `stack_created`: counts |
-| `template` | `stack_created`: `{catalogue id}:{template key}`, when the form was filled from a template the user could still use |
+| `template` | `stack_created`: `{catalogue id}:{template key}`, or `custom:{template id}` for a [custom template](Operations-Templates-Custom), when the form was filled from a template the user could still use |
 | `restricted` | Create, deploy, redeploy, adopt by an administrator: the options the file uses that a standard user would be refused |
 | `control_created` | `stack_created`, `stack_adopted`: `true` when the stack's access control was created. `false` on adopt when a control on the name was kept |
 | `stale_control_replaced` | `stack_created`: `true` when a control left by a stack that no longer exists was replaced |
@@ -62,6 +63,35 @@ Every operation writes one row for success and for failure, with the stack's nam
 - A refusal on access leaves no row, and so does a non-administrator's forget, adopt or read. Every other failure leaves a row.
 - A row never holds a variable value, the content of a file, Compose output, Docker's text, a path beneath the data directory or a certificate.
 - Failure reasons: those of [Troubleshooting stacks](Troubleshooting-Stacks) and `interrupted`.
+
+## Git-backed stacks
+
+| Action | Written when |
+|---|---|
+| `stack_git_source_updated` | Edit source. None when nothing changed |
+| `stack_git_source_removed` | Detach from the repository |
+
+| Written by | When | Detail keys |
+|---|---|---|
+| `stack_created` | Create from a repository | `source` `git`, `repository`, `ref_kind`, `ref`, `compose_path`, `commit`: the commit read |
+| `stack_updated` | Pull. None when the stored files and commit already match | `trigger` `git`, `ref_kind`, `ref`, `commit_before` (when a commit was stored), `commit_after`, `compose_digest`, `file_changed`, `files_written`, `files_removed`, `compose_version`, `stack_id` |
+| `stack_redeployed` | A sync by `stack-git-syncer` or by `webhook-receiver` with action `sync` | `trigger` `git`, `commit_before` (when a commit was stored), `commit_after`, and the keys of a redeploy |
+
+| Failure `reason` | Cause |
+|---|---|
+| The `git_*` codes of [Git sources](Troubleshooting-Stacks-Git) | A create or Pull could not read the repository. A sync records them on the run, not as a stack row |
+| `not_git_backed` | A Pull, edit of the source or detach on a stack with no source |
+| `changed_since_review` | A Pull, source edit or detach whose page was out of date: the stored commit or the source changed after it loaded |
+| `git_managed` | A change to the Compose file or a plain file of a Git-backed stack |
+| `git_file_conflict` | A file in the repository is named like a local secret file |
+
+| Detail key | Present on |
+|---|---|
+| `changed` | `stack_git_source_updated`: the names of the changed fields (`repository`, `ref_kind`, `ref`, `compose_path`), comma-separated |
+| `repository`, `ref_kind`, `ref`, `compose_path` | `stack_git_source_updated`: the values after the edit. `stack_git_source_removed`: `repository` |
+| `ref_kind_before`, `ref_before` | `stack_git_source_updated`: the previous values, when the ref kind or the ref changed |
+| `credential_changed`, `credential_cleared` | `stack_git_source_updated`: whether a token or user name was set, and whether the stored token was dropped because the repository host changed. Never the token |
+| `stored_commit` | `stack_git_source_removed`: the commit whose files the stack keeps |
 
 ## Files, contexts and builds
 
@@ -94,7 +124,7 @@ Every operation writes one row for success and for failure, with the stack's nam
 
 ## Swarm stacks
 
-Swarm stack operations use the `stack_*` actions with `kind` `swarm` on every row of a stack whose name passed the name grammar. The target is the stack name as stored, in the environment. Category `user_action`, except a `stack_redeployed` written by `container-updater`, which is `automation`.
+Swarm stack operations use the `stack_*` actions with `kind` `swarm` on every row of a stack whose name passed the name grammar. The target is the stack name as stored, in the environment. Category `user_action`, except a `stack_redeployed` written by `container-updater` and a `stack_restarted` written by `stack-restarter`, which are `automation`.
 
 | Action | Written when | Keys specific to Swarm |
 |---|---|---|
@@ -102,6 +132,7 @@ Swarm stack operations use the `stack_*` actions with `kind` `swarm` on every ro
 | `stack_updated` | `Save changes` stored a new file or variables, or a file was added, edited or removed. None when nothing changed | The keys of [Files, contexts and builds](#files-contexts-and-builds) |
 | `stack_deployed` | The first deployment, a job started by `Create and deploy` | Counts of created, updated, removed, kept and unchanged objects; `failed_object` on failure |
 | `stack_redeployed` | Every later deployment; `container-updater` | As `stack_deployed` |
+| `stack_restarted` | One run of `stack-restarter` on a Swarm stack. None when nothing runs or the run is skipped | `trigger` `schedule`, `stack_id`, `services`, `force_updated`, `force_updated_count`, `jobs_left`, `scaled_to_zero_left`; `failed_object` on failure; `interrupted` |
 | `stack_removed` | Remove | Removed and kept objects. Volumes are never removed |
 | `stack_forgotten` | Forget | The stack's record only; the cluster is untouched. `control_kept` |
 | `stack_adopted` | Adopt, from a pasted file or from a reconstruction, including `Adopt as is` | `members`, `control_created` |
@@ -120,6 +151,8 @@ Swarm stack operations use the `stack_*` actions with `kind` `swarm` on every ro
 | `control_released` | `stack_removed` |
 | `control_kept` | `stack_forgotten` |
 | `members` | `stack_adopted`: objects of the namespace found |
+| `force_updated`, `force_updated_count` | `stack_restarted`: the services force-updated, as `service/<name>` joined by commas and cut to 512 characters, and their number. `services` carries the same number |
+| `jobs_left`, `scaled_to_zero_left` | `stack_restarted`: member services left alone because they are jobs or scaled to zero |
 | `failed_object` | Failure rows: `kind/name` |
 | `progress` | Deploy, redeploy, remove: the latest events, such as `Service Shop_web Updated` |
 

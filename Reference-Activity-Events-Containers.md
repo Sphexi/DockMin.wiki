@@ -6,6 +6,7 @@ Activity actions of container lifecycle, create, duplicate, recreate, terminal a
 - [Create and duplicate](#create-and-duplicate)
 - [Recreate](#recreate)
 - [Terminal and attach](#terminal-and-attach)
+- [File downloads](#file-downloads)
 - [See also](#see-also)
 
 ## Lifecycle
@@ -147,6 +148,8 @@ A session writes two rows: one when it starts and one when it ends. The target i
 | `duration_seconds` | Both ended actions | Whole seconds from open to end |
 | `end_reason` | Both ended actions | The reason the session ended: `process_exited`, `detached`, `container_stopped`, `client_closed`, `idle_timeout`, `max_duration`, `access_revoked`, `access_unverified`, `session_expired`, `environment_closed`, `engine_error`, `protocol_error` or `interrupted` |
 | `exit_code` | Both ended actions | `end_reason` is `process_exited` and the Engine reported the code |
+| `hangup_ready` | `container_exec_started` | `true` only: the program is `sh`, `bash`, `ash` or `dash` and the command was wrapped to report its process id |
+| `hangup_sent` | Both ended actions | A hang-up was attempted at the end of the session. `true`: the signal exec exited with code 0. `false`: it did not |
 | `process_running` | Both ended actions | `true` only: the exec process was still running when the session closed |
 | `interrupted` | Both started actions | The request ended while the session was opening |
 | `holder_action` | Both started actions | Failure row for a busy container |
@@ -170,6 +173,27 @@ A session writes two rows: one when it starts and one when it ends. The target i
 - A refused open reports one of `self_protected`, `restricted_container`, `access_denied`, `invalid`, `not_running`, `object_busy`, `attach_busy`, `attach_unavailable`, `unreachable`, `outcome_unknown`, `slots_user` or `slots_process`. An invalid or expired ticket (`bad_ticket`) closes the connection without a reason. Which of them also leave a row is as listed above.
 - Reading logs and stats records no row.
 - The server log carries one line for each ended session with the session id, environment, container, mode, end reason, exit code and `process_running`. It carries no input or output.
+
+## File downloads
+
+A download writes two rows: one when it is ready to send and one when it ends. The target is the full container id, in the environment. The `download` value in both rows is the same 16-character hexadecimal id. Listing a directory writes no row. A request by a standard user and an access that cannot be decided leave no row.
+
+| Action | Written |
+|---|---|
+| `container_file_download_started` | After every check that can refuse the download has passed, before the first byte is sent. A refusal after authorisation writes a failure row instead |
+| `container_file_downloaded` | When the download ends. A download that did not complete writes a failure row |
+
+| Detail key | Action | Present when |
+|---|---|---|
+| `download` | Both | The caller was authorised |
+| `path` | Both | The caller was authorised: the requested path, at most 500 characters |
+| `kind` | Both | The path was opened: `file` or `directory` |
+| `size` | Both | `kind` is `file`: the size in bytes |
+| `bytes` | `container_file_downloaded` | Always: bytes sent. A directory counts the compressed bytes |
+| `completed` | `container_file_downloaded` | Always: `false` when the client left or the stream failed |
+
+- `container_file_download_started` reasons: `self_protected` (the container dockmin runs in, a container that mounts a volume or path dockmin's container mounts, or any container while dockmin's own mounts are unknown), `download_busy`, `missing`, `not_regular_file`, `symlink`, `invalid_path`, `malformed`, `not_found`, `unreachable`, `engine_error`.
+- `container_file_downloaded` reasons: `interrupted` (the client left or the request was cancelled), `unreachable` (no byte arrived for 60 seconds, or the host closed the connection), `malformed`, `not_found`, `conflict`, `engine_error`.
 
 ## See also
 

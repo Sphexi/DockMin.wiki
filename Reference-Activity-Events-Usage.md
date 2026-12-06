@@ -9,6 +9,7 @@ Activity actions of environments, images, networks, volumes, sign-in, users, tea
 - [Networks](#networks)
 - [Volumes](#volumes)
 - [Users and access](#users-and-access)
+- [Custom templates](#custom-templates)
 - [See also](#see-also)
 
 ## Environments
@@ -135,11 +136,14 @@ Every action is written for success and for failure.
 |---|---|
 | `name` | `network_created`, `network_removed`: the network's name. `network_connected`, `network_disconnected`: the container's name |
 | `driver` | `network_created`, `network_removed` |
-| `scope`, `internal`, `attachable`, `ipv6` | `network_created` |
+| `scope` | `network_created`: `local` or `swarm`. Absent for a plugin driver, whose scope the Engine decides |
+| `internal`, `attachable`, `ipv6` | `network_created` |
 | `subnets`, `gateways`, `ip_ranges` | `network_created`: comma-separated, empty when none |
 | `option_keys` | `network_created`: the option keys, comma-separated. Values are never recorded |
+| `ipam_option_keys` | `network_created`: the IPAM driver option keys, comma-separated, empty when none. Values are never recorded |
+| `ipam_driver` | `network_created`: the IPAM driver, present when it is not `default` |
 | `labels` | `network_created`: the number of labels. Keys and values are never recorded |
-| `restricted` | `network_created` by an administrator: `driver` (macvlan or ipvlan), `addressing`, and the option keys outside the standard list |
+| `restricted` | `network_created` by an administrator: `driver` (macvlan, ipvlan or a plugin driver), `addressing`, `ipam_driver`, `ipam_options`, and the option keys outside the standard list |
 | `network_id`, `network_name` | `network_connected`, `network_disconnected` |
 | `aliases` | `network_connected`: the number of aliases |
 | `ipv4_address`, `ipv6_address` | `network_connected`: the address typed, or `null` |
@@ -244,6 +248,37 @@ Category `user_action` unless the table says otherwise.
 - A save or removal of a control refused because the control changed since the page loaded is a failure with reason `changed_since_review`.
 - The log line `access_refused` names the branch that refused: `no_environment_access`, `malformed_id`, `no_access`, `below_required`, `local_socket_read_only`.
 - Environment and environment group grants: [Environments](#environments).
+
+## Custom templates
+
+Category `user_action`, actor type `user`, target type `custom_template`, the template's id as target id. No environment. Every action is written for success and for failure.
+
+| Action | Written when | Detail keys |
+|---|---|---|
+| `custom_template_created` | A template is saved | `title`, `kind`, `compose_digest`, `variables`: the count, `source` (`local` or `git`); `from_stack` `true` when the form started from a stack; for `git`: `repository`, `ref_kind`, `ref`, `compose_path`, `commit` |
+| `custom_template_updated` | An edit changes the title, description, Compose file or variables | `title`, `kind`, `compose_digest`, `variables` |
+| `custom_template_deleted` | A deletion is confirmed | `title`, `kind`, `compose_digest`, `variables`, `source` (`local` or `git`) |
+| `custom_template_shared` | An administrator shares a template with every user or stops sharing it | `title`, `kind`, `compose_digest`, `variables`, `shared` (`true` or `false`) |
+| `custom_template_refreshed` | A Refresh replaces the stored Compose file of a template from a repository with the repository's current one | `title`, `repository`, `ref_kind`, `ref`, `commit_before`, `commit_after`, `compose_digest` |
+| `custom_template_git_source_updated` | An edit of a template's repository, ref, path or credential changes something | `title`, `changed`: the changed field names (`repository`, `ref_kind`, `ref`, `compose_path`, `username`), comma-separated, `repository`, `ref_kind`, `ref`, `compose_path`, `credential_changed`, `credential_cleared`; `ref_kind_before` and `ref_before` when they changed |
+| `custom_template_git_source_removed` | A template's repository source is detached; the template keeps its text | `title`, `repository`, `stored_commit` |
+
+| Failure `reason` | Cause |
+|---|---|
+| `invalid` | A title, description, Compose file or variable is not acceptable |
+| `refused_construct` | The Compose file holds a construct a stack cannot use |
+| `too_many` | The owner holds 100 templates, or the instance holds 1,000 |
+| `changed_since_review` | The template changed or was deleted after the form or confirmation was shown |
+| `git_managed` | The Compose file of a template from a repository was edited |
+| `credential_unreadable` | The stored token cannot be opened with the keys held |
+| `git_not_https`, `git_userinfo_refused`, `git_address_refused`, `git_timeout`, `git_tls`, `git_network`, `git_status`, `git_auth_failed`, `git_repository_not_found`, `git_too_many_redirects`, `git_redirect_refused`, `git_protocol_unsupported`, `git_object_format_unsupported`, `git_ref_not_found`, `git_path_not_found`, `git_not_a_file`, `git_symlink_refused`, `git_submodule_refused`, `git_lfs_refused`, `git_file_too_large`, `git_too_large`, `git_invalid_response`, `git_remote_error`, `git_busy`, `git_commit_not_fetchable` | A create or Refresh could not read the Compose file from the repository |
+
+- An edit or a sharing change that changes nothing writes no row.
+- A Refresh that finds the same commit and text, and a source edit that changes nothing, write no row.
+- A Refresh, source edit or Detach by a user who is not the owner or an administrator is refused as not found and writes no row.
+- The token is in no detail key.
+- A failed create or Refresh also carries the reasons a pasted file is refused with, and `credential_unreadable`.
+- A request for a template the caller may not see is refused as not found and writes no row.
 
 ## See also
 

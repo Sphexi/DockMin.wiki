@@ -31,7 +31,8 @@ Detail of the Swarm objects a stack creates or reads: networks, volumes, configs
 | External volume | The mount's source is the volume's name. No label |
 | Anonymous volume | A mount with no source. Volumes an image declares are created by the node, carry no namespace label, and are not listed or promised by any confirmation |
 | Removal | Never. Not by remove, not by redeploy |
-| Visibility | dockmin reads volumes only on the manager it is connected to. Volumes on other nodes are not checked, listed or controlled |
+| Visibility | dockmin lists and controls volumes only on the manager it is connected to. A volume on another node is checked only for a standard user's service pinned to that node ([Node environment](Usage-Swarm-Services-Create-Restrictions#node-environment)) |
+| Pin | `deploy.placement.constraints` with `node.id==<node-id>`. An administrator reads the id on the node page ([Nodes](Usage-Swarm-Nodes)) |
 | Bind mount | An administrator may mount an absolute host path of the node. A path inside the stack's own directory or the dockmin server's data directory is refused for everyone, because it names a path on the server |
 
 ## Configs and secrets
@@ -41,7 +42,12 @@ Detail of the Swarm objects a stack creates or reads: networks, volumes, configs
 | Config source | Inline `content`, `environment` naming a variable of the stack, or `file` naming a plain companion file ([Stack files](#stack-files)). Exactly one of `content` and `environment`. A secret variable or a secret file is refused. The variable must exist |
 | Secret source | `environment` naming a secret variable of the stack that holds a value, or `file` naming a secret file. A secret never comes from `content` or from a plain file |
 | External | `external: true`, with an optional `name`. Found by exact name. Never created or removed |
+| Templating | `template_driver: golang` on a config or secret, for everyone. Any other value: `Must be golang.` The content is stored as written and expanded on each node when a task starts |
+| Secret driver | `driver` and optional `driver_opts` on a secret, administrators only. No value is sent to Docker. A standard user's use is refused as `secret_driver` |
+| Driver name, options | Name of 1 to 128 characters. At most 16 options: lower-case keys, values of at most 1,024 characters |
+| Driver refusals | `Use either a driver or environment.` with `environment` or a secret file. `Set a driver for the options.` with options and no driver |
 | Immutable | Docker never changes a config's or secret's data. A changed config has a new digest in its name; a secret saved or written again has a new token. Each is created as a new object |
+| Name changes | A changed `template_driver`, driver or driver option gives the object a new name, so it is replaced on the next redeploy |
 | Saving a value | Every value saved for a secret variable gets a new token, including a value equal to the old one. The secret is replaced on the next redeploy |
 | Writing a secret file | Every write of content to a secret file gets a new token, including content equal to the old. The secret that reads the file is replaced on the next redeploy |
 | Services | A redeploy updates each service to reference the new objects, which replaces its tasks |
@@ -98,10 +104,14 @@ The published ports of the stack's services are compared with the ports other se
 |---|---|
 | `Check the file` for a new stack, an existing stack and an adoption | Yes |
 | Redeploy confirmation | Yes, on the stored file |
-| Redeploy | Yes, when the confirmation is submitted, before the job starts. The job does not repeat it |
-| `Create and deploy`, including its first deployment | No |
+| Redeploy | Yes, when the confirmation is submitted, and again in the job before anything is sent |
+| `Create and deploy`: creating the stack | Yes. Warnings are shown on the job page |
+| `Create and deploy`: the first deployment job | Yes, before anything is sent |
+| [Swarm stack import](Usage-Export-Import-Stacks-Swarm): creating the stack and its first deployment job | Yes |
 | Save | No |
 | Redeploy by `container-updater` | No |
+
+A port refusal in a job fails the job with reason `port_in_use` and sends nothing to the cluster. Warnings of a job are listed on its job page under `Check these before you deploy`.
 
 | Published port of the stack | Compared with | Result |
 |---|---|---|

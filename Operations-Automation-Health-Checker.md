@@ -1,4 +1,4 @@
-`container-health-checker` restarts a running container that reports unhealthy or whose network is stale. `stack-restarter` restarts containers or Compose stacks on a schedule.
+`container-health-checker` restarts a running container that reports unhealthy or whose network is stale. `stack-restarter` restarts containers or Compose stacks on a schedule, and force-updates Swarm services and Swarm stacks.
 
 **Contents**
 
@@ -11,12 +11,13 @@
 - [Run detail](#run-detail)
 - [Early runs](#early-runs)
 - [stack-restarter](#stack-restarter)
+- [stack-restarter on Swarm](#stack-restarter-on-swarm)
 - [Restart budget](#restart-budget)
 - [See also](#see-also)
 
 ## What it restarts
 
-Targets: container, Compose stack, labels, environment. Schedule: fixed interval only.
+Targets: container, Compose stack, labels, environment, name patterns of containers and Compose stacks. Schedule: fixed interval only.
 
 | Setting | Accepted values | Default |
 |---|---|---|
@@ -187,18 +188,18 @@ Each automation runs on its own interval. A watcher can start a run sooner when 
 
 | Item | Behaviour |
 |---|---|
-| Watcher | One per environment that has an enabled health-checker automation with a next run. It reads the host's container health events; on connecting it replays the last 60 s |
+| Watcher | The environment's Engine events stream, shared with the snapshot refresh and the host-change rows ([Engine events](Reference-Limits-Environments#engine-events)). The health checker reads the container health events from it; on connecting it replays the last 60 s |
 | Trigger | A `health_status: unhealthy` event for a container the automation's target names |
 | Effect | The automation's next run moves to the time of the event. The run is an ordinary scheduled run |
 | Not moved | A disabled, paused or switched-off automation; one whose job has failed runs in a row; one that is running; one that started a run in the last 60 s; one moved in the last 15 s |
-| Environments watched | At most 64. The rest are polled only |
-| Missed events | A lost stream, a daemon restart and an unwatched environment are caught by the next polled run |
+| Environments watched | At most 128, those with such an automation first. Mode `health` of `DOCKMIN_ENGINE_EVENTS` watches only those ([Configuration](Reference-Configuration)); mode `all` adds the rest by id. Environments over the cap are polled only |
+| Missed events | A lost stream, a daemon restart, an unwatched environment and more than 64 events queued at once for one environment are caught by the next polled run |
 
-The watcher writes nothing.
+The health checker's part of the stream writes nothing. The activity rows written from the same stream are listed under [Host-side container changes](Reference-Activity-Events-Operations#host-side-container-changes).
 
 ## stack-restarter
 
-Restarts containers or Compose stacks on a schedule. It takes no settings beyond the common ones ([Fields](Operations-Automation#fields)). Targets: container, Compose stack. Each name is one target, handled in name order.
+Restarts containers or Compose stacks on a schedule, and force-updates Swarm services and Swarm stacks ([Swarm](#stack-restarter-on-swarm)). It takes no settings beyond the common ones ([Fields](Operations-Automation#fields)). Targets: container, stack (Compose or Swarm), Swarm service, and name patterns of the three kinds ([Name patterns](Operations-Automation-Targets#name-patterns)). Each name is one target, handled in name order.
 
 | Target | Result of a run |
 |---|---|
@@ -207,7 +208,7 @@ Restarts containers or Compose stacks on a schedule. It takes no settings beyond
 | Compose stack, with a running container | Restarted as below |
 | Compose stack, nothing running and nothing carried over | `success`, nothing written, counted `not_running` |
 | Swarm-managed container | Counted `swarm_managed` |
-| Swarm service or Swarm stack | Out of scope; a Swarm stack cannot be a target |
+| Swarm service, Swarm stack | Force-updated ([Swarm](#stack-restarter-on-swarm)) |
 
 ### Stack restart
 
@@ -245,14 +246,70 @@ Restarts containers or Compose stacks on a schedule. It takes no settings beyond
 
 | Key | Content |
 |---|---|
-| `target_kind` | `container` or `stack` |
+| `target_kind` | `container`, `stack` or `service` |
 | `restarted` | Targets restarted. A dry run has `would_restart` and `would_restart_count` |
-| `services` | Stack target: the number of services stopped and started, over all the stacks |
-| `not_running`, `swarm_managed`, `unaddressable`, `self_protected` | Targets skipped for that reason |
+| `services` | Stack target: the number of services stopped and started, or force-updated for a Swarm stack, over all the stacks. Service target: 1 when force-updated |
+| `not_running`, `swarm_managed`, `unaddressable`, `self_protected`, `job_mode`, `update_in_progress`, `update_paused` | Targets skipped for that reason. The last three apply to a Swarm service |
+| `jobs_left`, `scaled_to_zero_left` | Swarm stack target: member services left alone, over all the stacks |
+| `deferred` | Swarm stack target: stacks of more than 200 services, left for no run |
 | `suppressed`, `busy` | With several names, targets skipped for that reason |
 | `joiners_restarted`, `joiners_omitted`, `joiners_unlisted` | Container target: as for the health checker |
 | `failed` | Targets whose restart failed or that the owner may not change, and joiners not restarted with their owner |
 | `targets`, `target_outcomes`, `not_found`, `not_found_names` | How each name fared |
+
+## stack-restarter on Swarm
+
+The environment must be a Swarm manager. A target that is not found or not visible to the owner is `target_missing`, as for other targets. The owner needs write access to it.
+
+| Target | Result of a run |
+|---|---|
+| Swarm service | Force-updated: Swarm replaces every running task, by the service's own update settings. One `service_force_updated` row with `trigger` `schedule` |
+| Swarm stack | Every running member service is force-updated in name order. One `stack_restarted` row with `kind` `swarm` |
+
+| Verdict of a Swarm service | Counted | Row |
+|---|---|---|
+| The owner may not write it | `failed`, reason `permission_denied` | None |
+| A job service | `job_mode` | None |
+| No replicas, or no running task | `not_running` | None |
+| An update in progress | `update_in_progress` | None |
+| An update paused | `update_paused` | None |
+| dockmin's own service | `self_protected` | None |
+| Labels cut when read | `unaddressable` | None |
+| A user acted on it inside the suppression window | `suppressed` | None |
+
+| Verdict of a Swarm stack | Counted |
+|---|---|
+| More than 200 services | `deferred` |
+| The owner may not write the stack or a member | `failed`, reason `permission_denied` |
+| The stack or a member is dockmin's own | `self_protected` |
+| The stack or a member was acted on by a user inside the suppression window | `suppressed` |
+| No running member that is not a job and not scaled to zero | `not_running` |
+
+### Swarm stack restart
+
+| Step | Behaviour |
+|---|---|
+| 1 | The stack lock, then the lock of each member to be force-updated, are taken. Waits up to 60 s. If one stays held: `skipped`, reason `object_busy`, no row |
+| 2 | The stack is read again. Its running members and their versions must equal those planned, else `changed_since_review` before anything is sent |
+| 3 | Each member in name order: its specification is sent with the force-update counter raised once. The next is sent when the previous is accepted. Nothing waits for convergence; each service's own update settings govern its rollout |
+| 4 | One row records the stack |
+
+- Job services and services scaled to zero are left alone and counted `jobs_left` and `scaled_to_zero_left`.
+- A send that Docker refuses stops the sequence. Services already sent stay updated. The row is a failure naming `failed_object` as `service/<name>`.
+- No registry credential is sent. Swarm reuses the one stored with each service.
+- Nothing is removed or created, and the stack's file is not read.
+- A dry run reports `would_restart`, takes no lock and writes nothing.
+- A user's action on the stack or on a member suppresses the automation for the window ([Suppression window](Operations-Automation-Runs#suppression-window)).
+
+| Row key | Content |
+|---|---|
+| `trigger` | `schedule` |
+| `kind`, `stack_id` | `swarm` and the stored stack's id |
+| `services`, `force_updated_count` | The members sent |
+| `force_updated` | `service/<name>`, comma-joined and cut to 512 characters |
+| `jobs_left`, `scaled_to_zero_left` | The members left alone |
+| `failed_object` | The member that failed |
+| `interrupted` | A run cancelled while a send was in flight |
 
 ## Restart budget
 
