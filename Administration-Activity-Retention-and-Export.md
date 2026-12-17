@@ -6,6 +6,7 @@ Removal cannot be undone; each batch is recorded as an `activity_log_pruned` eve
 
 - [Set retention](#set-retention)
 - [Rows kept beyond the cutoff](#rows-kept-beyond-the-cutoff)
+- [Lapsed anchors](#lapsed-anchors)
 - [Export hold](#export-hold)
 - [A retention pass](#a-retention-pass)
 - [Clock jumps](#clock-jumps)
@@ -60,15 +61,28 @@ An event is removed only when all of these hold:
 
 | Kept | Rows | Read by |
 |---|---|---|
-| Anchors | For each automation that still exists, the newest event by time and id of each subsystem action on each target in each environment | `container-health-checker` budget hold (`container_restart_budget_exhausted`) and automatic release (`container_restart_budget_released`), `stack-restarter` carried `unstarted`, the `container-updater` refusal, rollback and permanent-refusal holds, and the Swarm credential refresh due time |
-| Release evidence | For each anchor older than the cutoff, the `user_action` events in the same environment at or after the anchor's time, on the same target or, for a `stack` anchor, on any `service` target. A stack name is compared ignoring case | The same holds: a later user action on the target, or on a member service of a Swarm stack, releases them |
+| Anchors | For each automation that still exists, the newest event by time and id of each subsystem action on each target in each environment | `container-health-checker` budget hold (`container_restart_budget_exhausted`) and automatic release (`container_restart_budget_released`), `stack-restarter` carried `unstarted`, and the Swarm credential refresh due time. The holds of `container-updater` and `webhook-receiver` are stored apart and do not need these rows |
+| Release evidence | For each anchor older than the cutoff, the `user_action` events in the same environment at or after the anchor's time, on the same target or, for a `stack` anchor, on any `service` target. A stack name is compared ignoring case | The health checker's holds and the [holds of an updating automation](Operations-Automation-Container-Updater-Holds-and-Cleanup#releasing-a-hold): a later user action on the target, or on a member service of a Swarm stack, releases them |
 | Age floor | Every event younger than the cutoff. The minimum of 7 days exceeds every window an automation counts over | `container-health-checker` budget window (up to 24 hours), the Swarm refresh interval (6 hours), suppression after a user acts (up to 1 hour), the required-event check of a run |
 
 - An anchor goes when its automation is deleted. The event is then removed by age. A Swarm refresh that depended on it becomes due early and sends an update that replaces no task.
+- An anchor lapses when the log proves that its target is gone ([Lapsed anchors](#lapsed-anchors)). The event is then removed by age.
 - Anchors grow with live automations, their targets and their actions.
 - A `stack` anchor older than the cutoff keeps every later user action on a `service` target in its environment while the anchor stands.
 - A pass reads every event written under an automation once, to find the anchors.
-- A pass that finds more than 50,000 anchors removes nothing and logs `retention_anchor_limit`.
+- A pass that finds more than 50,000 anchors removes nothing, logs `retention_anchor_limit` and records one `activity_log_pruned` failure with reason `anchor_limit`. Later passes log only, until a pass removes events again.
+
+## Lapsed anchors
+
+| Target | Proof that it is gone |
+|---|---|
+| Container | A later successful `container_removed`, or a successful `container_recreated` with `old_removed` `true` |
+| Service | A later successful `service_removed` |
+| Stack | A later successful `stack_removed` that is the newest event on the stack's name, ignoring case |
+| Any of the three | Its environment was deleted from dockmin |
+
+- Retention reads no host. An anchor stays when its target was removed outside dockmin, was replaced by a stack deploy, or was a service of a removed stack.
+- An unreachable environment lapses nothing.
 
 ## Export hold
 

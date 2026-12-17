@@ -140,7 +140,7 @@ Every problem is reported at once: a `Check the form` summary lists them, each b
 | Duplicate environment variable names, label keys, mount targets, network names, log option keys | `Variable names must be unique.`, `Label keys must be unique.`, `Mount targets must be unique.`, `Network names must be unique.`, `Log option keys must be unique.` |
 | Same host IP, host port and protocol mapped twice (a blank host IP and `0.0.0.0` are the same) | `This host IP, port and protocol is mapped twice.` |
 | Same container port mapped twice to the same host binding | `This container port is mapped twice to the same host binding.` |
-| Port mappings covering more than 4096 ports in total, ranges expanded | `Port mappings may cover at most 4096 ports in total.` |
+| Port mappings covering more than 4096 ports in total, ranges expanded. Repeated ports are then not looked for | `Port mappings may cover at most 4096 ports in total.` |
 | Ports published with network mode `host` or `none`, or with `Publish all exposed ports` | `Ports cannot be published in host or none network mode.` |
 | Network mode `networks` with no network | `The networks mode needs at least one network.` |
 | Networks listed in any other network mode | `Networks can be listed only in the networks mode.` |
@@ -204,7 +204,7 @@ Standard users cannot set the options below. The restriction is applied to the c
 | `links` | Container links | `HostConfig.Links`, `NetworkingConfig.EndpointsConfig[].Links` |
 | `oom_kill_disable` | Disabling the OOM killer | `HostConfig.OomKillDisable` |
 | `oom_score_adj` | A negative OOM score adjustment | `HostConfig.OomScoreAdj` |
-| `realtime_cpu` | Real-time CPU scheduling | `HostConfig.CpuRealtimePeriod`, `HostConfig.CpuRealtimeRuntime` |
+| `realtime_cpu` | Real-time CPU scheduling | `HostConfig.CpuRealtimePeriod`, `HostConfig.CpuRealtimeRuntime`, `HostConfig.Ulimits` with a non-zero `rtprio` |
 | `blkio_devices` | Per-device block I/O limits | `HostConfig.BlkioWeightDevice`, `HostConfig.BlkioDeviceReadBps`, `HostConfig.BlkioDeviceWriteBps`, `HostConfig.BlkioDeviceReadIOps`, `HostConfig.BlkioDeviceWriteIOps` |
 | `storage_opt` | Storage driver options | `HostConfig.StorageOpt` |
 | `annotations` | Runtime annotations | `HostConfig.Annotations` |

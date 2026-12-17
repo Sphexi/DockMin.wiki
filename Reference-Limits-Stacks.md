@@ -89,9 +89,11 @@ The limits apply to everyone. The field is the Compose path.
 |---|---|---|---|
 |Running stack operations per user|2|Compose and Swarm stack operations|`You have 2 stack operations running. Wait for one to finish.`|
 |Running stack operations per instance|4. Compose and Swarm stack jobs share the limit, and JSON operations count while they run|Compose and Swarm stack operations|`This server is running as many stack operations as it allows. Try again shortly.`|
+|Problems listed on a stack job page|50, each with a path of 256 characters and a reason of 1024|A refused stack job|`and {n} more problems not listed.` Longer text is cut|
 |Finished stack jobs kept|15 minutes, at most 64. Jobs are held in memory and lost on restart|Stack jobs|The job page is not found|
 |Containers named on a redeploy, restart or forced-redeploy confirmation|200|Confirmations|`and N more containers not listed`|
-|Compose processes at once|4|Compose invocation|A check waits up to 5 seconds for a slot, an operation up to 30 seconds. Then `The server is busy. Try again shortly.`|
+|Compose file checks at once|2|Compose `config`, `version`|Separate from the slots of commands that act on a host. A check waits up to 5 seconds. Then `The server is busy. Try again shortly.`|
+|Compose commands on hosts at once|4|Compose invocation|An operation waits up to 30 seconds. Then `The server is busy. Try again shortly.`|
 |Compose operation time|`DOCKMIN_COMPOSE_TIMEOUT_SECONDS` (default 600, 60 to 3600), plus 30 minutes for each image built. Version 10 seconds, check and container list 30 seconds|Compose invocation|The process is stopped and the outcome is unknown|
 |Compose standard output|8 MiB|Compose invocation|`Docker Compose produced more output than dockmin accepts.`|
 
@@ -100,7 +102,7 @@ The limits apply to everyone. The field is the Compose path.
 |Limit|Value|Applies to|What happens at the limit|
 |---|---|---|---|
 |Containers read in one stack log view|20 after the service filter|Stack logs|`N more containers are not shown; filter by service.`|
-|Stack log views per environment|3, streams, downloads and recent-lines reads together. 1 per standard user, and 2 of the 3 for standard users together|Stack logs|`Too many live views are open`, or for a standard user `You already have a stack log view open in this environment. Close it, then try again.`|
+|Stack log views per environment|3, streams, downloads and recent-lines reads together. A download counts until it ends. 1 per standard user, and 2 of the 3 for standard users together|Stack logs|`Too many live views are open`, or for a standard user `You already have a stack log view open in this environment. Close it, then try again.`|
 |Newest lines per container|At most 500 in the live stream. 0 to 10000 or `all` in a download. A download without a count reads 500 per container|Stack logs|The value is limited|
 |Merged stack log output|At most containers × newest lines and 4 MiB of line text|Stack logs|The oldest lines are dropped: `[older lines were left out of the merged output]`|
 |Initial read of a stack log|30 seconds|Stack logs|`[older lines may be missing: reading stopped at the 30-second limit]`|

@@ -31,7 +31,7 @@ An automation runs one type against a target, on a schedule or, for `webhook-rec
 | State | State of the automation's job ([States](Administration-Jobs#states)). `Held N` beneath it when the last real run of a `container-health-checker` automation counted N held containers |
 | Next run | UTC. `—` when nothing is scheduled. `Pending` while a webhook call is waiting, `When called` otherwise |
 | Last run | Outcome of the newest run that was not a dry run, linked, with its start time. `Never run` |
-| Updates | Update status for `container-updater` ([Updates column](Operations-Automation-Container-Updater#updates-column)) |
+| Updates | Update status for `container-updater` ([Updates column](Operations-Automation-Container-Updater-Confirmations#updates-column)) |
 | Recent runs | Outcomes of the last five runs. A dry run reads `Dry run` |
 
 - Filters: `Type` and `Environment`, with `Apply filter` and `Reset`.
@@ -117,7 +117,7 @@ An automation is created disabled and runs only after it is enabled. `Enable` op
 |---|
 | Name, type, environment, target, schedule, settings, state |
 | `What changes`: the schedule and target, and what each run does to them |
-| `container-updater`: `Matches now`, the objects the target matches, as the viewer may see them ([Confirmations for update mode](Operations-Automation-Container-Updater#confirmations-for-update-mode)) |
+| `container-updater`: `Matches now`, the objects the target matches, as the viewer may see them ([Confirmations for update mode](Operations-Automation-Container-Updater-Confirmations#confirmations-for-update-mode)) |
 | The job's failed-run count, when above zero. A job disabled after failures is enabled again and the count cleared |
 | A notice when the subsystem is switched off, or when the automation is already enabled |
 | `Dry run first`, where the type supports a dry run |
@@ -190,6 +190,9 @@ A dry run reports what a run would do and changes no container, stack or automat
 | Replaced images waiting | For `container-updater`, the confirmation states how many: `N replaced images waiting for removal are kept on the host and will not be removed.` ([Removal of replaced images](Operations-Automation-Container-Updater-Holds-and-Cleanup#removal-of-replaced-images)) |
 | While a run is in progress | Refused: `This automation is running. Try again when the run ends.` |
 | Renamed meanwhile | Nothing is deleted: `The automation changed since you reviewed it; nothing was deleted.` |
+| Deletion running | A second deletion is refused: `It is already being deleted.` |
+| More than 2,000 activity events | They are detached 2,000 at a time before the automation is deleted. The page answers when it is done |
+| Refused after events were detached | The automation stays. The message ends `N activity entries are already detached from it. Delete it again to finish.` Detached restarts no longer count towards a restart budget |
 
 The confirmation for an `activity-log-exporter` automation adds `Activity held for export`: how many activity events the automation holds back from retention, and that deleting it ends the hold, so retention may then remove them ([Activity](Administration-Activity)). Its cursor is deleted with it.
 
@@ -229,13 +232,18 @@ Nothing is queued. An action planned for a host that was down is not run afterwa
 | `automation_run_succeeded` | A run ends `success` after attempting at least one action. Not for a dry run | Any |
 | `automation_disabled` | A job is disabled after failed runs | Any |
 | `update_applied` | The updater recreates a container, redeploys a stack or updates a service successfully | `container-updater` |
-| `update_rolled_back` | The updater restores a container or service | `container-updater` |
+| `update_rolled_back` | The updater restores a container or service, or fails to | `container-updater` |
 | `webhook_deployed` | A webhook call updates or redeploys a target successfully | `webhook-receiver` |
-| `webhook_rolled_back` | A webhook call's update is rolled back | `webhook-receiver` |
+| `webhook_rolled_back` | A webhook call's update is rolled back, or the rollback fails | `webhook-receiver` |
+| `container_restarted_by_automation` | An automation restarts a container | Any |
+| `container_restart_failed` | An automation could not restart a container | Any |
+| `job_unscheduled` | The scheduler leaves an automation's job with no next run | Any |
 | `restart_hold_placed` | A container uses its restart budget | `container-health-checker` |
 | `restart_hold_released` | A held container is released | Any |
 
-`automation_run_succeeded` is one of the 10 [capped types](Administration-Notifications#noise-limit): a channel holds at most 20 queued entries of it, and the next message reports the rest as `<n> more Automation run succeeded events not sent`. Subscriptions and delivery: [Notifications](Administration-Notifications#event-types).
+Messages about a run name the objects acted on and the ones that failed, with the reason for each.
+
+`automation_run_succeeded` is one of the 13 [limited types](Administration-Notifications#noise-limit): a channel holds at most 20 queued entries of it, and the next message reports the rest as `<n> more Automation run succeeded events not sent`. Subscriptions and delivery: [Notifications](Administration-Notifications-Event-Types#event-types).
 
 ## Subpages
 

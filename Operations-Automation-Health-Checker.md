@@ -42,7 +42,7 @@ Targets: container, Compose stack, labels, environment, name patterns of contain
 - The restart is the container's own restart action: stop with the container's stop timeout, then start. The running containers that share its network are restarted with it ([Containers that share a network](Usage-Containers-Lifecycle#containers-that-share-a-network)).
 - Containers are handled one after another in name order.
 - The grace compares the container's start time with the daemon's time, falling back to this server's clock when the host gives none. It applies to both triggers and not to a container held by an exhausted budget.
-- Text a healthcheck printed is never copied into the activity log or run detail.
+- The restart event holds the failed check: exit code, output and how long it ran ([Health evidence](Reference-Activity-Events-Host-Changes#health-evidence)). Run detail, which the automation's owner reads, holds no output.
 
 ## Stale network
 
@@ -195,7 +195,7 @@ Each automation runs on its own interval. A watcher can start a run sooner when 
 | Environments watched | At most 128, those with such an automation first. Mode `health` of `DOCKMIN_ENGINE_EVENTS` watches only those ([Configuration](Reference-Configuration)); mode `all` adds the rest by id. Environments over the cap are polled only |
 | Missed events | A lost stream, a daemon restart, an unwatched environment and more than 64 events queued at once for one environment are caught by the next polled run |
 
-The health checker's part of the stream writes nothing. The activity rows written from the same stream are listed under [Host-side container changes](Reference-Activity-Events-Operations#host-side-container-changes).
+The health checker's part of the stream writes nothing. The activity rows written from the same stream are listed under [Host-side container changes](Reference-Activity-Events-Host-Changes#host-side-container-changes).
 
 ## stack-restarter
 
@@ -249,7 +249,7 @@ Restarts containers or Compose stacks on a schedule, and force-updates Swarm ser
 | `target_kind` | `container`, `stack` or `service` |
 | `restarted` | Targets restarted. A dry run has `would_restart` and `would_restart_count` |
 | `services` | Stack target: the number of services stopped and started, or force-updated for a Swarm stack, over all the stacks. Service target: 1 when force-updated |
-| `not_running`, `swarm_managed`, `unaddressable`, `self_protected`, `job_mode`, `update_in_progress`, `update_paused` | Targets skipped for that reason. The last three apply to a Swarm service |
+| `not_running`, `swarm_managed`, `unaddressable`, `self_protected`, `self_identity_incomplete`, `job_mode`, `update_in_progress`, `update_paused` | Targets skipped for that reason. The last four apply to Swarm targets |
 | `jobs_left`, `scaled_to_zero_left` | Swarm stack target: member services left alone, over all the stacks |
 | `deferred` | Swarm stack target: stacks of more than 200 services, left for no run |
 | `suppressed`, `busy` | With several names, targets skipped for that reason |
@@ -274,6 +274,7 @@ The environment must be a Swarm manager. A target that is not found or not visib
 | An update in progress | `update_in_progress` | None |
 | An update paused | `update_paused` | None |
 | dockmin's own service | `self_protected` | None |
+| dockmin cannot tell which service is its own ([Unknown service](Usage-Swarm-Services#while-dockmins-own-service-is-unknown)) | `self_identity_incomplete` | None |
 | Labels cut when read | `unaddressable` | None |
 | A user acted on it inside the suppression window | `suppressed` | None |
 
@@ -281,6 +282,7 @@ The environment must be a Swarm manager. A target that is not found or not visib
 |---|---|
 | More than 200 services | `deferred` |
 | The owner may not write the stack or a member | `failed`, reason `permission_denied` |
+| dockmin cannot tell which service is its own | `self_identity_incomplete` |
 | The stack or a member is dockmin's own | `self_protected` |
 | The stack or a member was acted on by a user inside the suppression window | `suppressed` |
 | No running member that is not a job and not scaled to zero | `not_running` |

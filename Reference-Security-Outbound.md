@@ -1,4 +1,4 @@
-Security properties of connections dockmin makes to registries, Git repositories, remote Docker hosts and object storage, and of the credentials it holds for them. Which destinations are contacted and which addresses are refused: [Security](Reference-Security#outbound-contacts).
+Security properties of connections dockmin makes to registries, Git repositories, remote Docker hosts, object storage and notification receivers, and of the credentials it holds for them. Which destinations are contacted and which addresses are refused: [Security](Reference-Security#outbound-contacts).
 
 **Contents**
 
@@ -6,6 +6,7 @@ Security properties of connections dockmin makes to registries, Git repositories
 - [Git repositories](#git-repositories)
 - [Remote Docker hosts](#remote-docker-hosts)
 - [Object storage and exports](#object-storage-and-exports)
+- [Notification messages](#notification-messages)
 - [See also](#see-also)
 
 ## Registry connections
@@ -20,6 +21,7 @@ Security properties of connections dockmin makes to registries, Git repositories
 | Provider settings | Stored unencrypted. A setting whose name contains `secret`, `password`, `token`, `credential` or `private` is refused |
 | Trust | The operating system's root certificates plus the set's CA bundle. The minimum TLS version is 1.2. `SSL_CERT_FILE`, `SSL_CERT_DIR` and the proxy variables are not read |
 | Verification off | Allowed only for a set with authentication off. Credentials are never sent to a registry whose certificate is not checked. The database and the connection test enforce this |
+| Registry tokens | An update check keeps a token in memory until it ends, for one registry, repository and credential set. It is sent only to that registry |
 | Connection test | Sends credentials only to the saved registry address and to an `https` token service named in the registry's challenge |
 | Update check | Never sends credentials without a verified certificate. Does not read proxy variables |
 
@@ -107,6 +109,32 @@ Compose invocations against a remote environment:
 - An `http` endpoint carries the exported log in clear text, and a target with certificate verification off accepts any server at the address. Each client build for either logs `object_storage_plaintext` or `object_storage_tls_unverified`.
 - Use a bucket credential that is not an administrator of the storage server. Some servers create a missing bucket when an administrator credential writes to it, so a wrong bucket name goes unnoticed.
 
+## Notification messages
+
+A message goes only to a channel an administrator configured, and only for the event types that channel subscribes to ([Notifications](Administration-Notifications)).
+
+| Sent | When |
+|---|---|
+| What happened and why, in one or two sentences | Always |
+| Names of the object, the environment, the automation and the user who acted | Always, where the event has them |
+| Image references, image ids, digests, commit ids | When the event records them |
+| Names of the containers, stacks and services a run acted on or failed on | Automation run events |
+| The name of a stack variable, never its value | `stack_variable_revealed` |
+| Client IP addresses | Sign-in and user events |
+| The address of a registry | Registry credential events, in a webhook body |
+| Product text of a failure | When the event records it |
+| Command output: health check output and command, Docker's start error, Compose progress, the last log lines of a failed dockmin update | Only with [`Include command output`](Administration-Notifications#command-output) on |
+
+| Never sent | Detail |
+|---|---|
+| Passwords, tokens, keys, variable values | Never recorded in the activity log |
+| The name typed at a refused sign-in, linked identities, storage endpoints, file paths, key fingerprints | Kept on the event page ([Values never sent](Administration-Notifications-Messages#values-never-sent)) |
+| Container log lines | Never copied into an event |
+
+- Command output is written by the workload. Known secrets in it are redacted before it is stored, but a secret in a form dockmin does not recognise stays readable. Leave `Include command output` off for a receiver that must not get it.
+- A new channel includes command output. A channel carried over from a release without the switch does not, until an administrator switches it on.
+- An `http` receiver gets the message unencrypted. Email is never sent unencrypted.
+
 ## See also
 
 - [Security](Reference-Security)
@@ -114,4 +142,5 @@ Compose invocations against a remote environment:
 - [Registries](Administration-Registries)
 - [Object storage](Administration-Object-Storage)
 - [Environments](Usage-Environments)
+- [Notifications](Administration-Notifications)
 - [Activity](Administration-Activity)

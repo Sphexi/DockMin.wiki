@@ -133,14 +133,27 @@ A task is one scheduled instance of a service. Tasks are not controlled objects:
 | Item | Value |
 |---|---|
 | Tab | `Tasks` of the service page. Replicated services group tasks by slot (`Slot N`, `No slot`); global services group them by node host name (`Unassigned` before placement) |
-| Summary line | `{shown} of {total} tasks, newest first`, with `Some are still changing state; this list updates itself` while any task is moving, and a `Refresh` link. `This service has no tasks.` when there are none |
+| Summary line | `{shown} of {total} tasks, newest first` and a `Refresh` link. `This service has no tasks.` when there are none |
+| Summary note | `Some are still changing state; this list updates itself` while a task is settling. `Not changing` when no task is settling and some have not reached their desired state |
 | Columns | Task (short id, `Container` link), State, Desired, Node, Updated |
 | History | What Docker keeps, at most 500 tasks shown: `Only the newest N tasks are shown.` |
-| Refresh | The tab refreshes itself every 5 seconds while any task's state differs from its desired state and is not final. The `Refresh` link does the same |
+| Refresh | The tab refreshes itself every 5 seconds while a task is settling. The `Refresh` link reloads the tab |
 | Task page | Id, service, slot (`None (global service)` for a global service), state and desired state, message, error, exit code, node, container, created, updated |
 | Node | The host name. A link to the node for administrators. `Not placed` on the tab and `Not placed on a node yet` on the task page before scheduling |
 | Container link | Only when the task ran on the manager dockmin is connected to and the user may see the container. Otherwise the task page shows the 12-character container id with `on another node or not visible to you` |
 | Exit code | Set for a task in a final state. The Tasks tab shows a non-zero code (`Exit code N`); the task page shows the code |
+
+A task is settling while its state is not final and differs from its desired state, except in these cases:
+
+| Case | Settling ends |
+|---|---|
+| Unchanged task | 5 minutes after Docker last updated it |
+| Restarting task | At once, when the kept tasks of its slot or node show restarts for 5 minutes or more: each ended by itself within 5 minutes of creation |
+| Task whose history does not show how long this has gone on | 5 minutes after the tab was opened |
+
+- The last case covers a task that replaces one that ended by itself, a task with no earlier one kept in its slot or node, and a task without a readable time. It does not apply during an update or rollback, in the 5 minutes after the service changed, or to new tasks of a job that completed a task in the last 5 minutes.
+- The `Refresh` link and opening the tab again start the 5 minutes again.
+- A manager clock 5 minutes or more behind dockmin's makes every task look unchanged, so the tab does not refresh itself. With one that far ahead, the last case applies. A smaller difference shortens or lengthens the first case by as much.
 
 | State | Badge |
 |---|---|
@@ -221,9 +234,41 @@ When dockmin runs as a Swarm service, the service that runs its container, the S
 | Swarm stack line that keeps the service as it is | Not refused |
 | Swarm stack export | Refused for every role, on the confirmation and on the download, when a service of the namespace is the one that runs the container: `The stack {name} contains the container dockmin runs in. It cannot be exported from dockmin.` |
 | Availability change to `drain` on the node that runs the container | Refused: `This node runs the container dockmin runs in. It cannot be drained from dockmin, because the container would be stopped; restart dockmin from Administration > Instance after moving it.` `pause` and `active` are allowed |
+| Role or label change of that node | Refused when it breaks a placement constraint of the service ([Nodes](Usage-Swarm-Nodes#changes-that-would-move-dockmin)) |
 | Automations | Skipped ([Self-protection](Operations-Automation-Runs#self-protection)) |
 
 Restart dockmin from [Instance](Administration-Instance#restart-dockmin).
+
+### While dockmin's own service is unknown
+
+dockmin runs in a container and one of these applies ([how the container is identified](Administration-Instance#how-the-container-is-identified)):
+
+- The environment has not been read as a Swarm manager since dockmin started, such as one just added.
+- Its connection was changed, and the new address has not been read.
+- Its host became a Swarm manager, and has not been read as one.
+- dockmin's task was found without its service or its node.
+- The manager did not answer for its running tasks, or one of them has started and has not reported its container yet. Such a task is waited for at most 120 s ([Task search](Administration-Instance#task-search)).
+
+Every service, Swarm stack and node of the environment then counts as protected. A manager read once stays known when it stops answering. A process outside a container is not affected.
+
+| Operation | Result |
+|---|---|
+| The service operations above, on any service | `dockmin cannot yet tell whether this is the service it runs as, so the service cannot be changed or removed. If this lasts, add the local Docker socket as an environment.` |
+| Deploy, redeploy, remove or export of any Swarm stack. A deploy that changes no existing service is allowed | `dockmin cannot yet tell whether the stack {name} contains the service it runs as, so the stack cannot be changed, removed or exported. If this lasts, add the local Docker socket as an environment.` |
+| Drain, removal, role change or label change of any node | `dockmin cannot yet tell whether it runs on this node, so the node cannot be drained or removed, and its role and labels cannot be changed. If this lasts, add the local Docker socket as an environment.` |
+| Automations | Skipped, `self_identity_incomplete` |
+| Create a service; containers and Compose stacks | Not affected |
+
+A refusal is recorded with the reason `self_identity_incomplete`.
+
+| To end it | Effect |
+|---|---|
+| Wait | dockmin looks again after 5 s, doubling the wait up to 5 minutes |
+| Test the environment's connection, or restore a host that did not answer | A new look at once, or when a status refresh finds that the host answers again |
+| Add the [local Docker socket](Usage-Environments-Local-Socket) as an environment | The host says which Swarm task the container is, or that it is none. A manager whose tasks cannot be searched is then asked about that one task, or not asked. A host over TLS is not believed on this |
+| Make the change with the Docker command line | Works in every case |
+
+The manager must still answer for dockmin's container id. While it is unreachable, [fix the connection](Troubleshooting-Environments).
 
 ## Subpages
 

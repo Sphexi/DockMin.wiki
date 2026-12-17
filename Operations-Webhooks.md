@@ -61,6 +61,8 @@ The `action` setting decides what a run does to every target.
 | Settings | `verify_seconds` and `require_healthy` are ignored |
 | Activity | `stack_redeployed` with `trigger` `git`, `commit_before` and `commit_after` |
 
+- The repository's content is also checked as the content of the user who last set the stack's Git source ([Whose rights a sync has](Usage-Stacks-Git#whose-rights-a-sync-has)).
+
 ## Settings
 
 | Setting | Accepted values | Default |
@@ -157,7 +159,7 @@ curl -fsS -X POST -H "Authorization: Bearer <webhook-token>" https://<dockmin-ad
 | Webhook runs at once | 3 across all webhooks |
 | Runs at once per owner | 2 ([Jobs](Administration-Jobs)) |
 | Run slots | A due call that finds no free slot waits; the call has already been accepted |
-| Calls per address | A bucket of 60, refilled one a second. Counts every call, whatever the token. Applies only where client addresses are per-client ([Rate limit](Reference-Deployment#serving)) |
+| Calls per address | A bucket of 60, refilled one a second. Counts every call, whatever the token. Refuses only when `DOCKMIN_TRUSTED_PROXIES` is set or `DOCKMIN_DIRECT_CLIENTS` is `true` ([Rate limit](Reference-Limits-Requests-and-Engine-Replies#rate-limit)) |
 | Body | Over 256 KiB, refused |
 | Pending count | Up to 1,000,000 |
 
@@ -217,7 +219,7 @@ A run started by a call has trigger `webhook`, and `scheduled for` is the time t
 
 - `Run now` and `Dry run` on a webhook automation have trigger `manual` and `dry_run`. They carry neither `calls` nor `caller_address` and leave the waiting count alone.
 - A call writes no activity row. The run records it.
-- Failed and partial runs notify like any automation run ([Notifications](Administration-Notifications#event-types)).
+- Failed and partial runs notify like any automation run ([Notifications](Administration-Notifications-Event-Types#event-types)).
 
 ## Webhooks and restore
 

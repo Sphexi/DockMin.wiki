@@ -24,7 +24,7 @@ Trust boundaries of an instance: how callers authenticate, what the server conta
 | Webhook calls | A webhook token, in the URL path or as the bearer credential ([JSON API](Reference-JSON-API#webhook-calls)) |
 | Passwords | Hashed with Argon2id. Length and character-class rules and hash costs: [Configuration](Reference-Configuration#accounts-and-sessions) |
 | Sign-in lock | After repeated failures a username is locked ([Teams and users](Usage-Teams-and-Users#sign-in-lock)) |
-| Rate limit | Requests with no signed-in user are limited per address when the limit is enforced ([Deployment](Reference-Deployment)) |
+| Rate limit | Requests with no signed-in user are limited per address when the limit is enforced ([Rate limit](Reference-Limits-Requests-and-Engine-Replies#rate-limit)). A quarter of the request places is kept for signed-in users ([Concurrency](Reference-Limits-Requests-and-Engine-Replies#concurrency)) |
 | Outbound addresses | Endpoints an administrator names may not be on this server or a link-local network unless `DOCKMIN_PERMITTED_INTERNAL_NETWORKS` permits it ([Address policy](#address-policy)) |
 
 Webhook token rules:
@@ -186,7 +186,7 @@ dockmin finds the container it runs in at start ([Instance](Administration-Insta
 
 - A shell in the container can read the encryption key and the data volume and can stop the process. A terminal or attach to dockmin's container is refused to administrators too, and a second container may not join its namespaces or inherit its volumes.
 - A refused request records a failure with the reason `self_protected` ([Activity events](Reference-Activity-Events-Administration#self-protection-refusals)).
-- The protection of the container's own id holds from start. The protection of its volumes, Compose project, Swarm service and node needs an environment that reports the container; until every environment has been read it may be incomplete ([Instance](Administration-Instance#how-the-container-is-identified)).
+- The protection of the container's own id holds from start. The protection of its volumes and Compose project needs an environment that reports the container; until every environment has been read it may be incomplete. Every Swarm service, stack and node of an environment not yet read at its present address is protected, with the reason `self_identity_incomplete` ([Instance](Administration-Instance#how-the-container-is-identified)).
 - An environment reached over TLS can report the container, and is then protected as well, but is never used to send a restart.
 - The update plan holds the replacement container's create body, which includes its environment variables. It is written with mode `0600` inside a `0700` directory and deleted as soon as the update outcome is recorded.
 - The update helper runs with the Docker socket of dockmin's local environment mounted, no network, `no-new-privileges` and all capabilities dropped.

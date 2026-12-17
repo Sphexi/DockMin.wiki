@@ -3,6 +3,7 @@ Templates and macros of each feature area, and the conventions they share.
 **Contents**
 
 - [Stack pages](#stack-pages)
+- [Import reviews](#import-reviews)
 - [Revealed values](#revealed-values)
 - [Code editor](#code-editor)
 - [Access panel](#access-panel)
@@ -34,7 +35,7 @@ Compose and Swarm stack pages share their form, validation and job parts. A Swar
 | Leftovers and dismissal: summary line, linked object lists, `Dismissed` state, `Dismiss` and `Restore` forms, the line that counts hidden entries | `stacks/_parts.html` (`leftover_summary`, `leftover_links`, `dismissal_state`, `dismiss_form`, `restore_form`, `dismissed_line`) | `stacks/_tables.html` (`unmanaged_section`), `swarm/stacks/list.html`, `swarm/stacks/_detail.html` |
 | Secret variable rows | `partials/stack_variable_row.html`, `partials/stack_variable_reveal_form.html`, `partials/stack_variable_revealed.html`; the no-script page `stacks/variable_reveal.html` | `stacks/_detail.html` and `swarm/stacks/_managed.html` (the Variables tab), `app/web/stack_variable_routes.py` |
 | Reveal and dismissal routes | `app/web/stack_variable_routes.py`, `app/web/stack_dismissal_routes.py` | Both kinds |
-| Job page | `stacks/job.html` with `stack_job_progress`; `swarm/stacks/job.html` with `swarm_job_progress` in `swarm/stacks/_job.html` | One per kind; each reads only the job and route names, because it is also rendered as each stream event |
+| Job page | `stacks/job.html` with `stack_job_progress`; `swarm/stacks/job.html` with `swarm_job_progress` in `swarm/stacks/_job.html` | One per kind; each reads only the job and route names, because it is also rendered as each stream event. `job_problems` in `stacks/_parts.html` lists a refusal's reasons for both |
 | Form reading, variable rows, problem mapping, credential offers, job stream frames | `app/web/stack_pages.py` | The Compose and Swarm stack routers |
 
 
@@ -44,6 +45,15 @@ Compose and Swarm stack pages share their form, validation and job parts. A Swar
 - A file name in a path is constrained to the file name grammar; a name outside it is not found, for every role, before anything is read. `-` cannot begin a name, so `files/-/new` never matches a file.
 - The Files tab (`?tab=files`) lists each file with where the documents name it. A reader sees the content of a plain file and `Set` for a secret file. Add, Edit and Remove are shown to writers only.
 - The Restart action (a link to `…/restart`) is shown to writers while the stack's recorded status is Running or Partly running, and not on the stack dockmin runs in.
+
+## Import reviews
+
+| Macro | Where | Renders |
+|---|---|---|
+| `integrity_fact(review)` | `partials/archive_integrity.html` | The `Integrity` value of the archive facts |
+| `integrity_alerts(review, contents, advice="")` | `partials/archive_integrity.html` | The alerts for an archive that is unprotected, not yet verified, or whose volume data its passphrase does not cover. `contents` lists what is not verified |
+
+The stack and container import reviews use both. `review` carries `integrity`, `volume_data_covered` and `format_version`.
 
 ## Revealed values
 
@@ -145,7 +155,7 @@ The pages are in `templates/backups/`, `templates/object_storage/` and `template
 | `restore/progress.html`, `_progress.html` | Steps and outcome (`#restore-progress`) | `restore_progress(progress, labels, paused, can_resume, page=false)` |
 | `restore/_banner.html`, `restore/offline.html` | The banner for the gate's current state (import with context); the offline page | `gate_banner(live=false)` |
 
-- `base.html` wraps `gate_banner()` in `<div id="restore-banner">` on every page. The banner comes from `request.app.state.restore_gate`: `engaged` links administrators to the restore page, `swapping` to the progress page, `failed` shows no link and the `danger` tone, and an open gate with automation paused shows a `Resume automation` form.
+- `base.html` wraps `gate_banner()` in `<div id="restore-banner">` on every page. The banner comes from `request.app.state.runtime.restore_gate`: `engaged` links administrators to the restore page, `swapping` to the progress page, `failed` shows no link and the `danger` tone, and an open gate with automation paused shows a `Resume automation` form.
 - `restore_progress` polls itself with `hx-trigger="every 2s"` while the outcome is `running`; a finished restore renders without `hx-get`, which stops the poll.
 - The polled fragment of a finished restore also carries `<div id="restore-banner" hx-swap-oob="true">` holding `gate_banner(true)`, so the banner changes without navigation. `restore/progress.html` passes `page=true`, which omits that copy from the full page.
 - The upload form on `restore/index.html` is `multipart/form-data`. The hidden `csrf_token` input comes before the file input; the route reads the token from the first part ([Upload](Administration-Backups-Restore#upload)).

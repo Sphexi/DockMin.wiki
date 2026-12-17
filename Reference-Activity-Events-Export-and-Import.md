@@ -17,7 +17,7 @@ An export writes two rows: `*_export_started` and `*_exported`. An import writes
 
 | Key | Content |
 |---|---|
-| `format_version` | The archive's format version. `1` on an export row |
+| `format_version` | The archive's format version. `2` on the export row of a container or stack, `1` on that of a volume |
 | `bytes` | `*_exported`: bytes of the archive handed to the response. A volume import row uses it for the bytes of file data in the archive |
 | `skipped` | Entries left out of the chosen volumes and listed in their `skipped.json` |
 | `completed` | `true` when the whole archive was produced and handed to the response. It does not report that the client received it |
@@ -52,6 +52,7 @@ Target type `container`, the full container id as the target id, in the containe
 
 | Detail key | Value |
 |---|---|
+| `name` | The container's name |
 | `environment` | The number of environment variables |
 | `secret_values` | The number of environment variables marked secret, counting every row of a repeated name |
 | `secrets` | `sealed`, `omitted`, or `none` when no variable was marked |
@@ -62,11 +63,10 @@ Target type `container`, the full container id as the target id, in the containe
 | `running` | `true` when the container is running, paused or restarting |
 | `volumes_copied` | The number of volumes whose data was written completely |
 
-- On a failed `container_export_started`, the counts are present once the container, its networks and its volumes were checked. A failure row before that holds `format_version`.
+- On a failed `container_export_started`, the name and the counts are present once the container, its networks and its volumes were checked. A failure row before that holds `format_version`.
 - `container_export_started` reasons: `self_protected`, `export_busy`, `object_busy`, `changed_since_review`, `plugin_driver`, `volume_gone`, `container_gone`, `helper_image_missing`, `network_unreadable`, `not_representable`, `too_large`. A refused passphrase, a marked name that is not a variable and a chosen volume that is not mounted record `ValidationFailed`.
 - `container_exported` reasons: `interrupted` (the client left or the request was cancelled), `malformed_stream`, `unreadable`, `helper_refused`, `helper_image_missing`, `unreachable`, `not_found`, `conflict`, `outcome_unknown`, `engine_error`.
 - No row is written for a container that does not exist or is not visible, an id that is not a full container id, a host failure met on the first read of the container, or a request refused by the page's own checks (the secret choice, the two passphrases).
-- A row holds no container name.
 
 ## Container import
 
@@ -82,6 +82,8 @@ The container is created by the create form, which writes `container_created` ([
 |---|---|
 | `environment` | The number of environment variables |
 | `secret_values` | The number of environment variables marked secret |
+| `integrity` | `verified` when the passphrase opened the archive, `not_verified` when a sealed archive was imported without it, `unprotected` for an archive that is not sealed |
+| `volume_data_covered` | `false` when the archive holds volume data that its version does not protect |
 | `networks` | The number of user-defined networks the archive names, created or existing |
 | `volumes` | The number of volumes the import creates |
 | `secrets_opened`, `secrets_entered` | The number of secret values opened with the passphrase, and entered by hand |
@@ -91,7 +93,7 @@ The container is created by the create form, which writes `container_created` ([
 | `objects_kept` | The objects that could not be removed, in the same form, when any |
 | `problems` | Reason `collision`: the number of problems in the plan |
 
-- A failure row holds `format_version` to `secret_values` once the held archive was found, and `networks` to `helpers_created` once the plan was made.
+- A failure row holds `format_version` to `secret_values`, `integrity` and `volume_data_covered` once the held archive was found, and `networks` to `helpers_created` once the plan was made.
 - Failure reasons: `upload_gone`, `changed_since_review`, `collision`, `secrets_needed`, `paths_undecided`, `helper_image_missing`, `name_in_use`, `engine_rejected`, `engine_error`, `helper_refused`, `archive_invalid`, `archive_rejected`, `object_busy`, `interrupted`.
 - A row names the networks and volumes it removed or could not remove.
 - A request with an environment or upload identifier of the wrong form writes no row.
@@ -173,7 +175,7 @@ Target type `stack`, the stack's name as stored as the target id (cut to 255 cha
 | `helpers_removed` | `true` when every helper container created was removed, and when none was created |
 
 - On a failed `stack_export_started`, `stack_kind` and `format_version` are present once the stack was found, and the counts once the archive's manifest was built.
-- `stack_export_started` reasons: `self_protected`, `invalid_passphrase`, `export_busy`, `object_busy`, `changed_since_review`, `volume_not_offered`, `too_many_volumes`, `plugin_driver`, `helper_image_missing`, `volume_gone`, `secrets_unreadable`, `too_large`.
+- `stack_export_started` reasons: `self_protected`, `self_identity_incomplete` (Swarm stacks), `invalid_passphrase`, `export_busy`, `object_busy`, `changed_since_review`, `volume_not_offered`, `too_many_volumes`, `plugin_driver`, `helper_image_missing`, `volume_gone`, `secrets_unreadable`, `too_large`.
 - `stack_exported` reasons: `interrupted` (the client left or the request was cancelled), `malformed_stream`, `unreadable`, `helper_refused`, `unreachable`, `not_found`, `conflict`, `outcome_unknown`, `engine_error`.
 - No row is written for a name that is not a stack name, or for a stack that does not exist, is not managed or is of the other kind. A request refused by the page's own checks writes no row.
 - A row holds no variable name or value, no file name or content, no volume name, no path and no passphrase.
@@ -189,6 +191,7 @@ Target type `stack`, the stack's name from the form (trimmed, cut to 255 charact
 | Detail key | Value |
 |---|---|
 | `stack_kind` | `compose` or `swarm` |
+| `integrity`, `volume_data_covered` | As for a container import |
 | `renamed` | `true` when the stack was given a name other than the archived one |
 | `volumes_filled` | The number of volumes the import creates and writes |
 | `images` | The number of images the stack file names |
@@ -199,7 +202,7 @@ Target type `stack`, the stack's name from the form (trimmed, cut to 255 charact
 | `collisions` | Reason `collision`: the number of names in use |
 
 - On success the row also carries the keys of `stack_created` ([Stack events](Reference-Activity-Events-Stacks#compose-stacks)): `stack_id`, `variables`, `secret_variables`, `files`, `secret_files`, `contexts`, `control_created`, `origin`, `compose_digest`, `services`, `restricted`, `compose_version`. `variables`, `secret_variables`, `files` and `contexts` are counts; `secret_files` is the names of the secret files.
-- A failure row holds `stack_kind`, `format_version` and `volumes_archived` once the held archive was found; `renamed` to `secrets` once the plan was made; `volumes_created`, `bytes_written` and `helpers_created` once the checks have passed.
+- A failure row holds `stack_kind`, `format_version`, `volumes_archived`, `integrity` and `volume_data_covered` once the held archive was found; `renamed` to `secrets` once the plan was made; `volumes_created`, `bytes_written` and `helpers_created` once the checks have passed.
 - Failure reasons: `upload_gone`, `import_running`, `changed_since_review`, `collision`, `secrets_needed`, `paths_undecided`, `self_protected`, `mounts_unconfirmed`, `credential_choice_required`, `helper_image_missing`, `archive_invalid`, `name_in_use`, `mount_not_empty`, `engine_error`, `helper_refused`, `archive_rejected`, `interrupted`. The reasons of the create also apply: `invalid`, `invalid_compose`, `refused_construct`, `restricted`, `preexisting_objects`, `object_busy`, `compose_unavailable` ([Troubleshooting stacks](Troubleshooting-Stacks)).
 - A request cancelled during the create of a volume or the write removes the volumes this import created.
 - A row names the volumes it removed or could not remove.

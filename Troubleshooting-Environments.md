@@ -128,7 +128,7 @@ Both stage names apply to a local socket and a remote host. The two API version 
 
 | Message | Cause | Fix |
 |---|---|---|
-| The Instance page lists environments under the notice `Some environments could not be read, so the protection …` | When dockmin looked for its own container, those environments did not answer within 8 s, and none had been read before | Fix the environment ([Local socket](#local-socket), [Remote host over TLS](#remote-host-over-tls)). dockmin looks again after 5 s, then 10 s, doubling up to 5 minutes, until every environment has answered |
+| The Instance page lists environments under the notice `Some environments could not be read, so the protection …` | When dockmin looked for its own container, those environments did not answer within 8 s, and none had been read before | Fix the environment ([Local socket](#local-socket), [Remote host over TLS](#remote-host-over-tls)). dockmin looks again after 5 s, then 10 s, doubling up to 5 minutes, until every environment has answered. For a Swarm manager that answers and stays listed, see [Unknown service](Usage-Swarm-Services#while-dockmins-own-service-is-unknown) |
 
 Creating, deleting or testing an environment, or changing its connection, looks again at once.
 
@@ -196,6 +196,11 @@ Warnings that do not block saving appear on the environment page after the save:
 | `That tag already exists.` | Tag names are unique, ignoring case | [Tags](Usage-Environments#tags) |
 | `Select at least one environment.`, `Select at most 50 environments.` | The deletion selection is empty or over 50 | Select 1 to 50 environments |
 | `An automation is running against this environment. Try again when it ends.` | A run of one of the environment's jobs is in progress | Wait for the run to end |
+| `It is already being deleted.` | Another deletion of the environment has not ended | Wait for its result |
+| `Your account may no longer delete it.` | The account was disabled or lost the administrator role during the deletion | Sign in as an administrator and delete it again |
+| `dockmin is shutting down, so it was not deleted.` | dockmin stopped during the deletion | Delete it again after the start |
+| `N activity entries are already detached from it. Delete it again to finish.` | Ends a message above when the deletion was refused after its history was detached | Delete it again |
+| `Too many jobs are running` | A deletion with a long activity history exceeds the job limits | Wait for a job to end |
 | `It could not be deleted.` | An environment failed to delete for another reason | [Deleting an environment](Usage-Environments#deleting-an-environment). The server log carries the line `environment_delete_failed` with the environment id and the error type |
 
 ## Adopt everything messages

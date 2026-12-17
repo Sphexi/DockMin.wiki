@@ -106,7 +106,8 @@ Credentials are chosen per distinct `image` reference of the file, before anythi
 | Choice | The rules of [Images and credentials](Usage-Stacks-Variables-and-Files#images-and-credentials) and [Images](Usage-Images). A credential picker ([Registries](Administration-Registries)) is shown for every image of the file on checks and on the redeploy review |
 | Several sets | With several fitting sets and no choice posted, the picker for each reference is shown. A standard user's choice that differs from the binding is refused |
 | Pull | None by dockmin. The nodes pull |
-| Digest | dockmin asks the registry, with the same credentials, for each reference's digest, once per operation. Every service of that reference runs `{reference}@sha256:{digest}`. A reference that already names a digest is not looked up |
+| Digest | dockmin asks the registry, with the same credentials, for each reference's digest. Every service of that reference runs `{reference}@sha256:{digest}`. A reference that already names a digest is not looked up |
+| Digest lookups | Once for a redeploy review and once for a deployment; none on create |
 | No answer | That reference is deployed as written and listed as not pinned on the confirmation and the result. Nodes may run different images of the tag |
 | Binding | Written for each reference sent to a service by a create or an update that changes the image or carries a different set than the binding. Not written for an image id |
 
@@ -136,7 +137,7 @@ A refusal names the Compose path (`services.web.cap_add`) and, when the specific
 
 | Service key | Standard user |
 |---|---|
-| `image`, `command`, `entrypoint`, `environment`, `working_dir`, `user`, `hostname`, `tty`, `stdin_open`, `init`, `read_only`, `stop_signal`, `stop_grace_period`, `healthcheck`, `restart`, `group_add`, `dns`, `dns_opt`, `dns_search`, `extra_hosts`, `ulimits`, `cap_drop`, `ports`, `labels`, `platform`, `x-*` | Allowed |
+| `image`, `command`, `entrypoint`, `environment`, `working_dir`, `user`, `hostname`, `tty`, `stdin_open`, `init`, `read_only`, `stop_signal`, `stop_grace_period`, `healthcheck`, `restart`, `group_add`, `dns`, `dns_opt`, `dns_search`, `extra_hosts`, `ulimits` (except a non-zero `rtprio`), `cap_drop`, `ports`, `labels`, `platform`, `x-*` | Allowed |
 | `deploy` | Allowed: `mode` `replicated`, `global`, `replicated-job` or `global-job`, `replicas`, `labels`, `endpoint_mode`, `update_config`, `rollback_config`, `placement`, `restart_policy`, `resources.limits` and `resources.reservations` with `cpus` and `memory` (and `pids` for limits). `reservations.generic_resources` is a device request; any other key is refused |
 | `volumes` | Allowed: `type: volume` (anonymous, project, external) with `read_only`, `volume.nocopy`, `volume.subpath`; `type: tmpfs` with `tmpfs.size`, `tmpfs.mode`. A bind mount, another type or another mount key is refused |
 | `networks` | Allowed: `aliases`. `driver_opts` is refused, and so is a network named `host` |

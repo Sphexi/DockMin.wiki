@@ -4,6 +4,7 @@ Messages from the Docker Engine are shown to administrators only, under `Docker 
 
 **Contents**
 
+- [Pages](#pages)
 - [Startup](#startup)
 - [Environments](#environments)
 - [Containers](#containers)
@@ -16,6 +17,14 @@ Messages from the Docker Engine are shown to administrators only, under `Docker 
 - [Encryption](#encryption)
 - [Questions](#questions)
 - [See also](#see-also)
+
+## Pages
+
+| Message | Cause | Fix |
+|---|---|---|
+| `This page is out of date` | The page was opened before the last sign-in in this browser | Reload the page and try again |
+| `This address is not accepted` | The address in the browser is neither the `Host` dockmin receives nor a trusted origin | Preserve the public host at the reverse proxy or list the public origin in `DOCKMIN_TRUSTED_ORIGINS` ([Reverse proxy](Getting-Started-Installation-Reverse-Proxy)) |
+| `Not updated.` beside part of a page | The last refresh of that part failed; the reason follows | `Trying again.`: none, the line goes when a refresh succeeds. `Refreshing has stopped.`: reload the page; the object is gone or no longer visible to you |
 
 ## Startup
 
